@@ -8,6 +8,7 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import mage.client.dialog.PreferencesDialog;
+import mage.client.themes.BackgroundDimmer;
 import mage.components.ImagePanel;
 import mage.components.ImagePanelStyle;
 import mage.interfaces.plugin.ThemePlugin;
@@ -81,6 +82,9 @@ public class ThemePluginImpl implements ThemePlugin {
                 throw new FileNotFoundException("Couldn't find in resources.");
             }
 
+            // dim under the theme overlay so cards stay readable (default, random and user images alike)
+            backgroundImage = BackgroundDimmer.dim(backgroundImage);
+
             if (ui.containsKey("gamePanel") && ui.containsKey("jLayeredPane")) {
                 ImagePanel bgPanel = new ImagePanel(backgroundImage, ImagePanelStyle.COVER);
 
@@ -148,7 +152,9 @@ public class ThemePluginImpl implements ThemePlugin {
         unsetOpaque(ui.get("tablesPanel"));
         JComponent viewport = ui.get("jScrollPane1ViewPort");
         if (viewport != null) {
-            viewport.setBackground(new Color(255, 255, 255, 50));
+            // light slate tint (a white tint looks like grey fog on the dark theme)
+            Color overlay = PreferencesDialog.getCurrentTheme().getBackgroundOverlayColor();
+            viewport.setBackground(new Color(overlay.getRed(), overlay.getGreen(), overlay.getBlue(), 60));
         }
         return bgPanel;
     }
@@ -187,6 +193,8 @@ public class ThemePluginImpl implements ThemePlugin {
                         throw new FileNotFoundException("Couldn't find " + filename + " in resources.");
                     }
                 }
+                // dim once before caching, so every screen using it gets the overlay
+                background = BackgroundDimmer.dim(background);
             } catch (Exception e) {
                 log.error(e.getMessage(), e);
                 return null;

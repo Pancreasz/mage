@@ -638,6 +638,10 @@ public class TablesPanel extends javax.swing.JPanel {
         newimg = img.getScaledInstance(iconSize, iconSize, java.awt.Image.SCALE_SMOOTH);
         btnNewTournament.setIcon(new ImageIcon(newimg));
 
+        // the icon lettering is dark (made for the light stock button face): give these two buttons a light face
+        btnNewTable.setBackground(PreferencesDialog.getCurrentTheme().getTextColor());
+        btnNewTournament.setBackground(PreferencesDialog.getCurrentTheme().getTextColor());
+
         for (JToggleButton component : filterButtons) {
             component.setFont(GUISizeHelper.dialogFont);
         }

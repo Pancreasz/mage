@@ -95,13 +95,36 @@ public class ChatPanelBasic extends javax.swing.JPanel {
     public ChatPanelBasic() {
         initComponents();
         txtConversation.enableHyperlinksAndCardPopups();
-        setBackground(new Color(0, 0, 0, CHAT_ALPHA));
+        setBackground(getChatBackgroundColor(CHAT_ALPHA));
         changeGUISize(GUISizeHelper.chatFont);
         if (jScrollPaneTxt != null) {
-            jScrollPaneTxt.setBackground(new Color(0, 0, 0, CHAT_ALPHA));
-            jScrollPaneTxt.getViewport().setBackground(new Color(0, 0, 0, CHAT_ALPHA));
+            jScrollPaneTxt.setBackground(getChatBackgroundColor(CHAT_ALPHA));
+            jScrollPaneTxt.getViewport().setBackground(getChatBackgroundColor(CHAT_ALPHA));
             jScrollPaneTxt.setViewportBorder(null);
         }
+        initMessageInputLook();
+    }
+
+    /**
+     * Theme overlay color (slate) with the given alpha, instead of pure black
+     */
+    private static Color getChatBackgroundColor(int alpha) {
+        Color overlay = PreferencesDialog.getCurrentTheme().getBackgroundOverlayColor();
+        return new Color(overlay.getRed(), overlay.getGreen(), overlay.getBlue(), alpha);
+    }
+
+    /**
+     * Make the message input stand out from the translucent chat background: normal text field
+     * colors from the look and feel plus a clearly visible (light, semi-transparent) border
+     */
+    private void initMessageInputLook() {
+        Color text = PreferencesDialog.getCurrentTheme().getTextColor();
+        Color border = new Color(text.getRed(), text.getGreen(), text.getBlue(), 110);
+        txtMessage.setOpaque(true);
+        txtMessage.setBackground(UIManager.getColor("TextField.background"));
+        txtMessage.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(border, 1),
+                BorderFactory.createEmptyBorder(0, 6, 0, 6)));
     }
 
     public void cleanUp() {
@@ -334,7 +357,7 @@ public class ChatPanelBasic extends javax.swing.JPanel {
             case DEFAULT:
                 alpha = CHAT_ALPHA;
         }
-        this.txtConversation.setExtBackgroundColor(new Color(0, 0, 0, alpha)); // Alpha = 255 not transparent
+        this.txtConversation.setExtBackgroundColor(getChatBackgroundColor(alpha)); // Alpha = 255 not transparent
         this.txtConversation.setSelectionColor(Color.LIGHT_GRAY);
         this.jScrollPaneTxt.setOpaque(alpha == 255);
         this.jScrollPaneTxt.getViewport().setOpaque(chatType != ChatType.TABLES);

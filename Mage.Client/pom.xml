@@ -52,6 +52,12 @@
             <groupId>org.jsoup</groupId>
             <artifactId>jsoup</artifactId>
         </dependency>
+        <dependency>
+            <!-- modern Swing look and feel (Midnight Slate theme), Java 8 compatible -->
+            <groupId>com.formdev</groupId>
+            <artifactId>flatlaf</artifactId>
+            <version>3.8</version>
+        </dependency>
 
         <dependency>
             <!-- inner lib for jboss network implementation -->

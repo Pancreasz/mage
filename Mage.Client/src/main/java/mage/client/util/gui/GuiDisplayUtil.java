@@ -4,6 +4,7 @@ import mage.client.MageFrame;
 import mage.client.components.MageComponents;
 import mage.client.dialog.PreferencesDialog;
 import mage.client.table.PlayersChatPanel;
+import mage.client.themes.MidnightSlateLaf;
 import mage.client.util.GUISizeHelper;
 import mage.constants.*;
 import mage.view.CardView;
@@ -472,31 +473,37 @@ public final class GuiDisplayUtil {
      * Existing hidden components can miss new settings (will render with old colors), so only app restart can help.
      */
     public static void refreshThemeSettings() {
-        // apply Nimbus's look and fill
-        // possible settings:
-        // https://docs.oracle.com/en/java/javase/23/docs/api/java.desktop/javax/swing/plaf/nimbus/doc-files/properties.html
-
-        // enable nimbus
+        // apply XMage's FlatLaf based look and feel
+        // colors: Mage.Client/src/main/resources/mage/client/themes/MidnightSlateLaf.properties
+        boolean flatLafApplied;
         try {
-            UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");
-        } catch (ClassNotFoundException
-                 | InstantiationException
-                 | IllegalAccessException
-                 | UnsupportedLookAndFeelException e) {
-            logger.error("Can't apply current theme: " + PreferencesDialog.getCurrentTheme() + " - " + e, e);
+            flatLafApplied = MidnightSlateLaf.setup();
+            if (!flatLafApplied) {
+                // FlatLaf logs via java.util.logging only, so nothing would reach mageclient.log otherwise
+                logger.error("Can't apply FlatLaf theme (setup returned false), fallback to Nimbus");
+            }
+        } catch (LinkageError | RuntimeException e) {
+            // example: flatlaf jar missing from lib folder (NoClassDefFoundError)
+            logger.error("Can't apply FlatLaf theme, fallback to Nimbus - " + e, e);
+            flatLafApplied = false;
+        }
+        if (!flatLafApplied) {
+            try {
+                UIManager.setLookAndFeel("javax.swing.plaf.nimbus.NimbusLookAndFeel");
+            } catch (ClassNotFoundException
+                     | InstantiationException
+                     | IllegalAccessException
+                     | UnsupportedLookAndFeelException e) {
+                logger.error("Can't apply fallback Nimbus theme - " + e, e);
+            }
         }
 
-        // enable new style from current theme
-        //UIManager.put("desktop", new Color(0, 0, 0, 0));
-        UIManager.put("nimbusBlueGrey", PreferencesDialog.getCurrentTheme().getNimbusBlueGrey()); // buttons, scrollbar background, disabled inputs
-        UIManager.put("control", PreferencesDialog.getCurrentTheme().getControl()); // window bg
-        UIManager.put("nimbusLightBackground", PreferencesDialog.getCurrentTheme().getNimbusLightBackground()); // inputs, table rows
-        UIManager.put("info", PreferencesDialog.getCurrentTheme().getInfo()); // tooltips
-        UIManager.put("nimbusBase", PreferencesDialog.getCurrentTheme().getNimbusBase()); // title bars, scrollbar foreground
+        // Load the current theme here, at the first refresh, not later: the first load re-installs the look and feel
+        // (ThemeType.reload -> GUISizeHelper.refreshGUIAndCards -> refreshThemeSettings). MageFrame removes F2-F12
+        // from SplitPane.ancestorInputMap right after this method, so every re-install must happen before that,
+        // otherwise a fresh map binds F6/F8 again and JSplitPane swallows the in-game hotkeys.
+        PreferencesDialog.getCurrentTheme();
 
-	    UIManager.put("text", PreferencesDialog.getCurrentTheme().getTextColor()); // Default text color
-
-        //UIManager.put("nimbusDisabledText", Color.green); // TODO: improve disabled color
         //UIManager.put("Table.rowHeight", GUISizeHelper.tableRowHeight);
 
         // for debug only - print full LaF params
