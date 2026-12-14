@@ -19,7 +19,13 @@ public class MageDesktopManager extends DefaultDesktopManager {
         if (f instanceof MageDesktopIconifySupport) {
             int needIconWidth = ((MageDesktopIconifySupport) f).getDesktopIconWidth();
             JInternalFrame.JDesktopIcon icon = f.getDesktopIcon();
-            icon.setBounds(f.getX() + (f.getWidth() - needIconWidth), f.getY(), needIconWidth, icon.getHeight());
+            // later: FlatLaf's desktop pane moves icons to its bottom-left dock in a deferred layout (queued when the
+            // icon was added above), so the icon's own spot must be set after that runs
+            SwingUtilities.invokeLater(() -> {
+                if (f.isIcon() && icon.getParent() != null) {
+                    icon.setBounds(f.getX() + (f.getWidth() - needIconWidth), f.getY(), needIconWidth, icon.getHeight());
+                }
+            });
         }
     }
 

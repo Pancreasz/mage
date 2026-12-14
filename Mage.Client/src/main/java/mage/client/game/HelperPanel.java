@@ -126,7 +126,8 @@ public class HelperPanel extends JPanel {
         this.setOpaque(false);
 
         mainPanel = new JPanel();
-        mainPanel.setLayout(new GridLayout(0, 1));
+        // compact prompt bar: buttons row gets its preferred height, text gets the rest (was 2 equal grid rows)
+        mainPanel.setLayout(new BorderLayout());
         mainPanel.setOpaque(false);
         this.add(mainPanel, BorderLayout.CENTER);
 
@@ -140,12 +141,12 @@ public class HelperPanel extends JPanel {
         textAreaScrollPane.getViewport().setOpaque(false);
         textAreaScrollPane.setBorder(null);
         textAreaScrollPane.setViewportBorder(null);
-        mainPanel.add(textAreaScrollPane);
+        mainPanel.add(textAreaScrollPane, BorderLayout.CENTER);
 
         buttonContainer = new JPanel();
         buttonContainer.setLayout(new FlowLayout(FlowLayout.CENTER, 0, 0));
         buttonContainer.setOpaque(false);
-        mainPanel.add(buttonContainer);
+        mainPanel.add(buttonContainer, BorderLayout.SOUTH);
 
         buttonGrid = new JPanel(); // buttons layout auto changes by autoSizeButtonsAndFeedbackState
         buttonGrid.setOpaque(false);

@@ -19,6 +19,15 @@ import mage.client.components.tray.MageTray;
 import mage.client.dialog.*;
 import mage.client.dialog.CardInfoWindowDialog.ShowType;
 import mage.client.game.FeedbackPanel.FeedbackMode;
+import mage.client.game.board.CardDetailLayout;
+import mage.client.game.board.CardDetailPin;
+import mage.client.game.board.GameBoardPane;
+import mage.client.game.board.LogUnreadCounter;
+import mage.client.game.board.PhaseBadge;
+import mage.client.game.board.PhasePickerAction;
+import mage.client.game.board.PhasePickerPanel;
+import mage.client.game.board.RoundButton;
+import mage.client.game.board.TableSeatLayoutManager;
 import mage.client.plugins.adapters.MageActionCallback;
 import mage.client.plugins.impl.Plugins;
 import mage.client.util.Event;
@@ -42,6 +51,8 @@ import javax.swing.*;
 import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.plaf.basic.BasicSplitPaneDivider;
 import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.*;
@@ -54,6 +65,7 @@ import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import static mage.client.dialog.PreferencesDialog.*;
@@ -88,6 +100,13 @@ public final class GamePanel extends javax.swing.JPanel {
     private static final int DIVIDER_POSITION_DEFAULT = -1;
     private static final int DIVIDER_POSITION_HIDDEN_LEFT_OR_TOP = -2;
     private static final int DIVIDER_POSITION_HIDDEN_RIGHT_OR_BOTTOM = -3;
+
+    // full-screen board
+    private static final int OVERLAY_MARGIN = 10;
+    private static final double LOG_OVERLAY_WIDTH_SHARE = 0.30;
+    private static final String GEAR_MENU_SOURCE_BUTTON = "gearMenuSourceButton";
+    private static final int HAND_DOCK_EXTRA_HEIGHT = 30;
+    private static final int STACK_DRAG_HANDLE_HEIGHT = 16;
 
     private final Map<UUID, PlayAreaPanel> players = new LinkedHashMap<>();
     private final Map<UUID, Boolean> playersWhoLeft = new LinkedHashMap<>();
@@ -156,6 +175,20 @@ public final class GamePanel extends javax.swing.JPanel {
 
     // popup menu for triggered abilities order
     private JPopupMenu popupMenuTriggerOrder;
+
+    // full-screen board: seats, hand dock, prompt bar, stack pop-up, corner buttons and overlays
+    private GameBoardPane gameBoardPane;
+    private JPanel stackPopupFrame;
+    private JLabel stackDragHandle;
+    private PhaseBadge phaseBadge;
+    private PhasePickerPanel phasePicker;
+    private RoundButton btnLog, btnCardDetail, btnGear;
+    private final LogUnreadCounter logUnread = new LogUnreadCounter();
+    private JPanel logOverlay, cardDetailOverlay;
+    // middle-click card detail: pinned card and how to draw it into bigCard (null when not pinned)
+    private final CardDetailPin cardDetailPin = new CardDetailPin();
+    private Consumer<BigCard> pinnedCardDraw;
+    private JPopupMenu gearMenu;
 
     // keep game data for updates/re-draws
     public static class LastGameData {
@@ -243,37 +276,96 @@ public final class GamePanel extends javax.swing.JPanel {
             pnlHelperHandButtonsStackArea.setBorder(BorderFactory.createLineBorder(Color.MAGENTA));
         }
 
-        // all game panels
-        pnlHelperHandButtonsStackArea.removeAll();
-        pnlHelperHandButtonsStackArea.setLayout(new BorderLayout());
-        // battlefields + phases
-        JPanel pnlBattlefieldAndPhases = new JPanel(new BorderLayout());
-        pnlBattlefieldAndPhases.setOpaque(false);
-        pnlBattlefieldAndPhases.add(pnlBattlefield, BorderLayout.CENTER);
-        pnlBattlefieldAndPhases.add(phasesContainer, BorderLayout.EAST);
-        pnlHelperHandButtonsStackArea.add(pnlBattlefieldAndPhases, BorderLayout.CENTER);
-        // commands (feedback + hand + skip + stack)
-        JPanel pnlCommandsRoot = new JPanel(new BorderLayout());
-        pnlCommandsRoot.setOpaque(false);
-        // ... feedback + hand
-        JPanel pnlCommandsFeedbackAndHand = new JPanel(new BorderLayout());
-        pnlCommandsFeedbackAndHand.setOpaque(false);
-        pnlCommandsFeedbackAndHand.add(feedbackPanel, BorderLayout.NORTH);
-        pnlCommandsFeedbackAndHand.add(handContainer, BorderLayout.CENTER);
-        // ... skip + stack
-        JPanel pnlCommandsSkipAndStack = new JPanel(new BorderLayout());
-        pnlCommandsSkipAndStack.setOpaque(false);
-        pnlCommandsSkipAndStack.add(pnlShortCuts, BorderLayout.NORTH);
-        pnlCommandsSkipAndStack.add(stackObjects, BorderLayout.CENTER);
-        // ... split: feedback + hand <|> skip + stack
-        splitHandAndStack.setLeftComponent(pnlCommandsFeedbackAndHand);
-        splitHandAndStack.setRightComponent(pnlCommandsSkipAndStack);
-        splitHandAndStack.setResizeWeight(DIVIDER_KEEP_RIGHT_COMPONENT);
-        pnlCommandsFeedbackAndHand.setMinimumSize(new Dimension(0, 0)); // allow any sizes for hand
-        pnlCommandsSkipAndStack.setMinimumSize(new Dimension(0, 0)); // allow any sizes for stack
-        // ... all
-        pnlCommandsRoot.add(splitHandAndStack, BorderLayout.CENTER);
-        pnlHelperHandButtonsStackArea.add(pnlCommandsRoot, BorderLayout.SOUTH);
+        // full-screen board (docs/superpowers/specs/2026-12-12-fullscreen-game-board-design.md)
+        pnlBattlefield.setLayout(new TableSeatLayoutManager());
+        pnlBattlefield.setOpaque(false);
+
+        stackPopupFrame = new JPanel(new BorderLayout());
+        stackPopupFrame.setBackground(UIManager.getColor("Panel.background"));
+        stackPopupFrame.setBorder(BorderFactory.createLineBorder(UIManager.getColor("Component.borderColor")));
+        stackPopupFrame.add(stackObjects, BorderLayout.CENTER);
+
+        // drag handle: thin strip on top of the stack pop-up, so it can be moved off the targets
+        stackDragHandle = new JLabel("\u2022 \u2022 \u2022   Stack   \u2022 \u2022 \u2022", SwingConstants.CENTER);
+        Color handleText = UIManager.getColor("Label.disabledForeground");
+        stackDragHandle.setForeground(handleText != null ? handleText : UIManager.getColor("Label.foreground"));
+        stackDragHandle.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, UIManager.getColor("Component.borderColor")));
+        stackDragHandle.setToolTipText("Drag to move the stack");
+        stackPopupFrame.add(stackDragHandle, BorderLayout.NORTH);
+        GameBoardPane.blockMouseFallThrough(stackPopupFrame);
+
+        gameBoardPane = new GameBoardPane(pnlBattlefield);
+        gameBoardPane.setFocusable(false);
+        gameBoardPane.setHandDock(handContainer);
+        gameBoardPane.setPromptBar(feedbackPanel);
+        handContainer.setRaisedListener(gameBoardPane::setHandRaised); // hovered card rises over the prompt bar
+        gameBoardPane.setStackPopup(stackPopupFrame);
+        gameBoardPane.installStackDragHandle(stackDragHandle);
+
+        phasePicker = new PhasePickerPanel(action -> {
+            phasePicker.setVisible(false);
+            triggerPhasePickerAction(action);
+        });
+        phasePicker.setVisible(false);
+        GameBoardPane.blockMouseFallThrough(phasePicker);
+        gameBoardPane.addOverlay(phasePicker);
+
+        phaseBadge = new PhaseBadge();
+        phaseBadge.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) {
+                    togglePhasePicker();
+                }
+            }
+        });
+        gameBoardPane.addCornerComponent(phaseBadge, GameBoardPane.Corner.RIGHT_CENTER);
+
+        // game log overlay (right side) + log button with unread counter (bottom-right corner)
+        logOverlay = createBoardOverlay(gameChatPanel);
+        gameBoardPane.addOverlay(logOverlay);
+        btnLog = new RoundButton("\u2261", "Game log");
+        btnLog.addActionListener(e -> toggleLog());
+        gameBoardPane.addCornerComponent(btnLog, GameBoardPane.Corner.BOTTOM_RIGHT);
+        gameChatPanel.getConversationDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                SwingUtilities.invokeLater(() -> {
+                    logUnread.onEntryAdded();
+                    btnLog.setBadge(logUnread.getUnread());
+                });
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                // log cleared (new game, replay): nothing to count
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // style changes only (hyperlink hover)
+            }
+        });
+
+        // card detail overlay (left side): the existing big card, showing the last hovered card
+        cardDetailOverlay = createBoardOverlay(bigCardPanel);
+        gameBoardPane.addOverlay(cardDetailOverlay);
+        btnCardDetail = new RoundButton("i", "Card detail (last hovered card)");
+        btnCardDetail.addActionListener(e -> toggleCardDetail());
+        gameBoardPane.addCornerComponent(btnCardDetail, GameBoardPane.Corner.BOTTOM_LEFT);
+
+        // gear menu (top-left corner): concede, switch hands, stop watching, replay controls
+        gearMenu = createGearMenu();
+        btnGear = new RoundButton("\u2699", "Game menu");
+        btnGear.addActionListener(e -> showGearMenu());
+        gameBoardPane.addCornerComponent(btnGear, GameBoardPane.Corner.TOP_LEFT);
+
+        gameBoardPane.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                layoutBoardOverlays();
+            }
+        });
 
         // prepare commands buttons panel with flow layout (instead custom from IDE)
         // size changes in helper method at the end
@@ -282,16 +374,12 @@ public final class GamePanel extends javax.swing.JPanel {
         }
         pnlShortCuts.removeAll();
         pnlShortCuts.setLayout(null); // real layout on size settings
-        pnlShortCuts.add(btnSkipToNextTurn);
-        pnlShortCuts.add(btnSkipToEndTurn);
-        pnlShortCuts.add(btnSkipToNextMain);
-        pnlShortCuts.add(btnSkipToYourTurn);
-        pnlShortCuts.add(btnSkipStack);
-        pnlShortCuts.add(btnSkipToEndStepBeforeYourTurn);
+        // skip buttons (btnCancelSkip, btnSkipTo*, btnSkipStack) are kept as objects for the F-keys and
+        // skipButtons state, but not shown: the phase badge + picker replace them.
+        // pnlShortCuts itself is no longer shown either: the gear menu runs the same handlers as its buttons
         pnlShortCuts.add(txtHoldPriority);
         //pnlShortCuts.add(btnToggleMacro);
         pnlShortCuts.add(btnSwitchHands);
-        pnlShortCuts.add(btnCancelSkip);
         pnlShortCuts.add(btnConcede);
         pnlShortCuts.add(btnStopWatching);
 
@@ -301,15 +389,13 @@ public final class GamePanel extends javax.swing.JPanel {
         pickMultiNumber = new PickMultiNumberDialog();
         MageFrame.getDesktop().add(pickMultiNumber, pickMultiNumber.isModal() ? JLayeredPane.MODAL_LAYER : JLayeredPane.PALETTE_LAYER);
 
-        this.feedbackPanel.setConnectedChatPanel(this.userChatPanel);
-
         // Override layout (I can't edit generated code)
         // TODO: research - why it used all that panels on the root
         this.setLayout(new BorderLayout());
         final JLayeredPane jLayeredBackgroundPane = new JLayeredPane();
         jLayeredBackgroundPane.setSize(1024, 768);
         this.add(jLayeredBackgroundPane);
-        jLayeredBackgroundPane.add(splitGameAndBigCard, JLayeredPane.DEFAULT_LAYER);
+        jLayeredBackgroundPane.add(gameBoardPane, JLayeredPane.DEFAULT_LAYER);
 
         Map<String, JComponent> myUi = getUIComponents(jLayeredBackgroundPane);
         Plugins.instance.updateGamePanel(myUi);
@@ -321,13 +407,7 @@ public final class GamePanel extends javax.swing.JPanel {
                 int width = ((JComponent) e.getSource()).getWidth();
                 int height = ((JComponent) e.getSource()).getHeight();
                 jLayeredBackgroundPane.setSize(width, height);
-                splitGameAndBigCard.setSize(width, height);
-
-                if (height < storedHeight) {
-                    // TODO: wtf, is it needs? Research and delete that code with storedHeight
-                    pnlBattlefield.setSize(0, 200);
-                }
-                storedHeight = height;
+                gameBoardPane.setSize(width, height);
 
                 sizeToScreen();
             }
@@ -365,7 +445,7 @@ public final class GamePanel extends javax.swing.JPanel {
             feedbackPanel.changeGUISize();
         }));
 
-        pnlHelperHandButtonsStackArea.addComponentListener(componentAdapterPlayField);
+        gameBoardPane.addComponentListener(componentAdapterPlayField);
 
         initComponents = false;
 
@@ -374,23 +454,211 @@ public final class GamePanel extends javax.swing.JPanel {
 
     private Map<String, JComponent> getUIComponents(JLayeredPane jLayeredPane) {
         Map<String, JComponent> components = new HashMap<>();
-
-        components.put("splitChatAndLogs", splitChatAndLogs);
-        components.put("splitHandAndStack", splitHandAndStack);
-        components.put("splitBattlefieldAndChats", splitBattlefieldAndChats);
-        components.put("splitGameAndBigCard", splitGameAndBigCard);
         components.put("pnlBattlefield", pnlBattlefield);
-        components.put("pnlHelperHandButtonsStackArea", pnlHelperHandButtonsStackArea);
         components.put("hand", handContainer);
         components.put("gameChatPanel", gameChatPanel);
         components.put("userChatPanel", userChatPanel);
         components.put("jLayeredPane", jLayeredPane);
         components.put("gamePanel", this);
-
         return components;
     }
 
+    /**
+     * Board overlay frame (log, card detail): hidden, never takes keyboard focus, mouse events do not fall through.
+     */
+    private static JPanel createBoardOverlay(JComponent content) {
+        JPanel overlay = new JPanel(new BorderLayout());
+        overlay.setBackground(UIManager.getColor("Panel.background"));
+        overlay.setBorder(BorderFactory.createLineBorder(UIManager.getColor("Component.borderColor")));
+        overlay.setFocusable(false);
+        GameBoardPane.blockMouseFallThrough(overlay);
+        overlay.add(content, BorderLayout.CENTER);
+        overlay.setVisible(false);
+        return overlay;
+    }
+
+    /**
+     * Overlay bounds from the current board size: log on the right, card detail on the left, both inside the seats
+     * area (never over the prompt bar or hand) and beside the corner button columns, so the round buttons and the
+     * phase badge stay clickable while an overlay is open. Hidden overlays are laid out too: the big card keeps a
+     * real size, so it follows the hovered card while the detail panel is closed ("last hovered card").
+     * The card detail is medium size (see CardDetailLayout): half the seats-area height, top-left.
+     */
+    private void layoutBoardOverlays() {
+        if (logOverlay == null || cardDetailOverlay == null) {
+            return;
+        }
+        gameBoardPane.validate(); // board bounds of the current size
+        Rectangle board = gameBoardPane.getBoardBounds();
+        int seatsHeight = gameBoardPane.getSeatsAreaHeight();
+        int y = OVERLAY_MARGIN;
+        int height = Math.max(0, seatsHeight - 2 * OVERLAY_MARGIN);
+
+        // right: corner column = phase badge + log button
+        int rightColumn = Math.max(phaseBadge.getPreferredSize().width, btnLog.getPreferredSize().width) + OVERLAY_MARGIN;
+        int logWidth = (int) Math.round(board.width * LOG_OVERLAY_WIDTH_SHARE);
+        int logX = Math.max(0, board.x + board.width - OVERLAY_MARGIN - rightColumn - logWidth);
+        logOverlay.setBounds(logX, y, logWidth, height);
+        logOverlay.doLayout();
+
+        // left: corner column = gear + card detail button
+        int leftColumn = Math.max(btnGear.getPreferredSize().width, btnCardDetail.getPreferredSize().width) + OVERLAY_MARGIN;
+        // sizeBigCard() gives the big card the panel width and width * CARD_WIDTH_TO_HEIGHT_COEF height: the
+        // overlay is sized so that card fits exactly (overlay border included)
+        Dimension oldBigCardSize = bigCard.getSize();
+        cardDetailOverlay.setBounds(CardDetailLayout.bounds(board, seatsHeight, leftColumn, OVERLAY_MARGIN,
+                cardDetailOverlay.getInsets(), GUISizeHelper.CARD_WIDTH_TO_HEIGHT_COEF));
+        cardDetailOverlay.doLayout();
+        sizeBigCard();
+        bigCardPanel.doLayout();
+        if (bigCard.isPinned() && !bigCard.getSize().equals(oldBigCardSize)) {
+            // no hover redraws a pinned card: redraw it at the new size
+            drawPinnedCard();
+        }
+    }
+
+    private void toggleLog() {
+        setLogVisible(!logOverlay.isVisible());
+    }
+
+    private void setLogVisible(boolean visible) {
+        if (visible) {
+            layoutBoardOverlays();
+            gameBoardPane.moveToFront(logOverlay);
+        }
+        logOverlay.setVisible(visible);
+        logUnread.setOpen(visible);
+        btnLog.setBadge(logUnread.getUnread());
+    }
+
+    private void toggleCardDetail() {
+        setCardDetailVisible(!cardDetailOverlay.isVisible());
+    }
+
+    private void setCardDetailVisible(boolean visible) {
+        if (visible) {
+            layoutBoardOverlays();
+            gameBoardPane.moveToFront(cardDetailOverlay);
+        } else {
+            // closed in any way (middle-click, Esc, "i" button): hover drives the big card again
+            cardDetailPin.clear();
+            pinnedCardDraw = null;
+            bigCard.setPinned(false);
+        }
+        cardDetailOverlay.setVisible(visible);
+        if (visible) {
+            sizeBigCard();
+            bigCardPanel.revalidate();
+            bigCardPanel.repaint();
+        }
+    }
+
+    /**
+     * Middle-click on a card of this game (MageActionCallback): opens the card detail pinned to that card, switches
+     * it to another card, or closes it when it is already pinned to that card. While pinned, hovering other cards
+     * does not change the detail.
+     *
+     * @param cardId   the clicked card
+     * @param drawCard draws the clicked card into the given big card (same drawing as hover)
+     */
+    public void toggleCardDetailPin(UUID cardId, Consumer<BigCard> drawCard) {
+        if (cardDetailOverlay == null) {
+            return;
+        }
+        switch (cardDetailPin.onMiddleClick(cardId, cardDetailOverlay.isVisible())) {
+            case OPEN:
+            case SWITCH:
+                pinnedCardDraw = drawCard;
+                setCardDetailVisible(true); // lays the overlay out first: the card is drawn at its size
+                drawPinnedCard();
+                break;
+            case CLOSE:
+                setCardDetailVisible(false);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void drawPinnedCard() {
+        if (pinnedCardDraw == null) {
+            return;
+        }
+        bigCard.setPinned(true);
+        if (bigCard.getWidth() <= 0 || bigCard.getHeight() <= 0) {
+            return; // no room yet: drawn by layoutBoardOverlays() once the big card has a size
+        }
+        bigCard.resetCardId(); // BigCard skips a redraw of the same card
+        pinnedCardDraw.accept(bigCard);
+        bigCard.repaint();
+    }
+
+    /**
+     * Gear menu items run the same handlers as the old command buttons. Their visibility mirrors the buttons'
+     * visibility, which showGame / watchGame / replayGame and the hand updates already set per mode.
+     */
+    private JPopupMenu createGearMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        addGearMenuItem(menu, "Concede", btnConcede, () -> btnConcedeActionPerformed(null));
+        addGearMenuItem(menu, "Switch hands", btnSwitchHands, () -> btnSwitchHandActionPerformed(null));
+        addGearMenuItem(menu, "Stop watching", btnStopWatching, () -> btnStopWatchingActionPerformed(null));
+        // replay controls: the buttons have action listeners, so doClick() runs exactly their handlers
+        addGearMenuItem(menu, "Play replay", btnPlay, btnPlay::doClick);
+        addGearMenuItem(menu, "Previous play", btnPreviousPlay, btnPreviousPlay::doClick);
+        addGearMenuItem(menu, "Next play", btnNextPlay, btnNextPlay::doClick);
+        addGearMenuItem(menu, "Skip forward", btnSkipForward, btnSkipForward::doClick);
+        addGearMenuItem(menu, "Stop replay", btnStopReplay, btnStopReplay::doClick);
+        return menu;
+    }
+
+    private void addGearMenuItem(JPopupMenu menu, String text, JButton source, Runnable action) {
+        JMenuItem item = new JMenuItem(text);
+        item.setFocusable(false);
+        item.putClientProperty(GEAR_MENU_SOURCE_BUTTON, source);
+        item.addActionListener(e -> action.run());
+        menu.add(item);
+    }
+
+    private void showGearMenu() {
+        boolean any = false;
+        for (Component c : gearMenu.getComponents()) {
+            if (c instanceof JMenuItem) {
+                JButton source = (JButton) ((JMenuItem) c).getClientProperty(GEAR_MENU_SOURCE_BUTTON);
+                // replay buttons are never hidden themselves: replay mode is pnlReplay's visibility
+                // (replayGame shows it, showGame / watchGame hide it)
+                boolean replayControl = source == btnPlay || source == btnPreviousPlay || source == btnNextPlay
+                        || source == btnSkipForward || source == btnStopReplay;
+                boolean visible = source.isVisible() && (!replayControl || pnlReplay.isVisible());
+                c.setVisible(visible);
+                any |= visible;
+            }
+        }
+        if (any) {
+            gearMenu.show(btnGear, 0, btnGear.getHeight());
+        }
+    }
+
+    private void closeBoardOverlays() {
+        if (phasePicker != null) {
+            phasePicker.setVisible(false);
+        }
+        if (logOverlay != null && logOverlay.isVisible()) {
+            setLogVisible(false);
+        }
+        if (cardDetailOverlay != null && cardDetailOverlay.isVisible()) {
+            setCardDetailVisible(false);
+        }
+    }
+
+    private boolean isAnyBoardOverlayVisible() {
+        return (phasePicker != null && phasePicker.isVisible())
+                || (logOverlay != null && logOverlay.isVisible())
+                || (cardDetailOverlay != null && cardDetailOverlay.isVisible());
+    }
+
     public void cleanUp() {
+        phasePicker.setVisible(false);
+        gearMenu.setVisible(false);
         Animation.cancelRunningAnimations(gameId);
         MageFrame.removeGame(gameId);
 
@@ -541,15 +809,22 @@ public final class GamePanel extends javax.swing.JPanel {
 
         // commands panel
         // hand <|> stack
-        int upperPanelsHeight = getSkipButtonsPanelDefaultHeight();
-        feedbackPanel.setPreferredSize(new Dimension(Short.MAX_VALUE, upperPanelsHeight));
-        feedbackPanel.setMaximumSize(new Dimension(Short.MAX_VALUE, upperPanelsHeight));
-        pnlShortCuts.setPreferredSize(new Dimension(500, upperPanelsHeight));
-        pnlShortCuts.setMaximumSize(new Dimension(500, upperPanelsHeight));
+        int promptBarHeight = getPromptBarHeight();
+        feedbackPanel.setPreferredSize(new Dimension(Short.MAX_VALUE, promptBarHeight));
+        feedbackPanel.setMaximumSize(new Dimension(Short.MAX_VALUE, promptBarHeight));
 
         // stack
         stackObjects.setCardDimension(GUISizeHelper.handCardDimension);
         stackObjects.changeGUISize(); // must call to cards fit
+
+        // full-screen board: peek-style hand dock (only the card tops are reserved), stack pop-up gets one card row
+        int cardRowHeight = GUISizeHelper.handCardDimension.height + HAND_DOCK_EXTRA_HEIGHT;
+        handContainer.setPreferredSize(new Dimension(Short.MAX_VALUE, handContainer.getPeekHeight()));
+        gameBoardPane.setHandPeek(handContainer.getPeekVisibleHeight(), handContainer.getPeekHeadroom());
+        int handleHeight = GUISizeHelper.guiSizeScale(STACK_DRAG_HANDLE_HEIGHT, GUISizeHelper.dialogGuiScale);
+        stackDragHandle.setFont(GUISizeHelper.gameFeedbackPanelFont.deriveFont(Font.BOLD, Math.max(9f, 0.75f * GUISizeHelper.gameFeedbackPanelFont.getSize())));
+        stackDragHandle.setPreferredSize(new Dimension(0, handleHeight));
+        stackPopupFrame.setPreferredSize(new Dimension(Short.MAX_VALUE, cardRowHeight + handleHeight));
 
         // game logs and chat
         userChatPanel.changeGUISize(GUISizeHelper.chatFont);
@@ -560,7 +835,11 @@ public final class GamePanel extends javax.swing.JPanel {
         float guiScale = GUISizeHelper.dialogGuiScale;
         int hGap = GUISizeHelper.guiSizeScale(SKIP_BUTTONS_SPACE_H, guiScale);
         int vGap = GUISizeHelper.guiSizeScale(SKIP_BUTTONS_SPACE_V, guiScale);
-        pnlShortCuts.setLayout(new FlowLayout(FlowLayout.RIGHT, hGap, vGap));
+        pnlShortCuts.setLayout(new GridLayout(0, 3, hGap, vGap));
+        int shortcutRows = 2; // 4 controls in 3 columns (skip buttons moved to the phase picker)
+        int shortcutsHeight = shortcutRows * GUISizeHelper.gameCommandButtonHeight + (shortcutRows + 1) * GUISizeHelper.guiSizeScale(SKIP_BUTTONS_SPACE_V, GUISizeHelper.dialogGuiScale);
+        pnlShortCuts.setPreferredSize(new Dimension(Short.MAX_VALUE, shortcutsHeight));
+        pnlShortCuts.setMaximumSize(new Dimension(Short.MAX_VALUE, shortcutsHeight));
         // skip buttons - sizes
         Dimension strictSize = new Dimension(2 * GUISizeHelper.gameCommandButtonHeight, GUISizeHelper.gameCommandButtonHeight);
         setSkipButtonSize(btnCancelSkip, guiScale, strictSize);
@@ -597,16 +876,20 @@ public final class GamePanel extends javax.swing.JPanel {
         if (themeReload) {
             reloadThemeRelatedGraphic();
         }
+
+        // new prompt bar / hand heights: an open overlay must not end up over them
+        if (isAnyBoardOverlayVisible()) {
+            layoutBoardOverlays();
+        }
     }
 
-    private int getSkipButtonsPanelDefaultHeight() {
-        // make sure it will get two rows of buttons
-        float guiScale = GUISizeHelper.dialogGuiScale;
-        int vGap = GUISizeHelper.guiSizeScale(SKIP_BUTTONS_SPACE_V, guiScale);
-        //int extraSpace = GUISizeHelper.guiSizeScale(30, guiScale); // extra space for messages in feedback
-        int extraSpace = 0; // no needs in extra space for 3+ lines
-        int lines = 3;
-        return extraSpace + ((lines * 2 - 1) * vGap) + (lines * GUISizeHelper.gameCommandButtonHeight);
+    private int getPromptBarHeight() {
+        // compact prompt bar (always visible): one main text line + one sub-text line, then one row of buttons
+        // (HelperPanel gives the buttons row its preferred height first, the text gets the rest and scrolls if longer)
+        int textRow = Math.round(1.3f * (GUISizeHelper.gameFeedbackPanelMainMessageFontSize
+                + GUISizeHelper.gameFeedbackPanelExtraMessageFontSize)) + 6; // 6 = MageTextArea body margin
+        int buttonsRow = GUISizeHelper.gameFeedbackPanelButtonHeight * 150 / 100; // same as HelperPanel button grid height
+        return textRow + buttonsRow;
     }
 
     private void reloadThemeRelatedGraphic() {
@@ -651,7 +934,7 @@ public final class GamePanel extends javax.swing.JPanel {
                     playPanel.getPlayerPanel().fullRefresh(GUISizeHelper.playerPanelGuiScale);
                     playPanel.init(player, bigCard, gameId, player.getPriorityTimeLeftSecs());
                     playPanel.update(lastGameData.game, player, lastGameData.targets, lastGameData.getChosenTargets());
-                    playPanel.getPlayerPanel().sizePlayerPanel(false);
+                    playPanel.setPlaymatMode(true);
                 }
             });
         }
@@ -713,6 +996,10 @@ public final class GamePanel extends javax.swing.JPanel {
     }
 
     private void saveSplitter(JSplitPane splitPane, String settingsKey) {
+        if (!splitPane.isDisplayable()) {
+            // full-screen board: split pane is detached, its location is meaningless
+            return;
+        }
         Map<String, Integer> allLocations = loadSplitterLocationsFromSettings(settingsKey);
 
         Rectangle screenRec = MageFrame.getDesktop().getBounds();
@@ -739,6 +1026,10 @@ public final class GamePanel extends javax.swing.JPanel {
      * @param defaultProportion 0.25 means 25% for left component and 75% for right
      */
     private void restoreSplitter(JSplitPane splitPane, String settingsKey, double defaultProportion) {
+        if (!splitPane.isDisplayable()) {
+            // full-screen board: split pane is detached (and may miss a side component)
+            return;
+        }
         Map<String, Integer> allLocations = loadSplitterLocationsFromSettings(settingsKey);
 
         Rectangle screenRec = MageFrame.getDesktop().getBounds();
@@ -816,7 +1107,7 @@ public final class GamePanel extends javax.swing.JPanel {
         Rectangle rect = this.getBounds();
         pnlShortCuts.revalidate();
         for (PlayAreaPanel p : players.values()) {
-            p.getPlayerPanel().sizePlayerPanel(false);
+            p.setPlaymatMode(true);
         }
 
         ArrowBuilder.getBuilder().setSize(rect.width, rect.height);
@@ -853,6 +1144,7 @@ public final class GamePanel extends javax.swing.JPanel {
         this.btnSkipStack.setVisible(true);
         this.btnSkipToYourTurn.setVisible(true);
         this.btnSkipToEndStepBeforeYourTurn.setVisible(true);
+        setPhasePickerAllowed(true);
 
         this.pnlReplay.setVisible(false);
 
@@ -893,6 +1185,7 @@ public final class GamePanel extends javax.swing.JPanel {
         this.btnSkipStack.setVisible(false);
         this.btnSkipToYourTurn.setVisible(false);
         this.btnSkipToEndStepBeforeYourTurn.setVisible(false);
+        setPhasePickerAllowed(false);
 
         this.pnlReplay.setVisible(false);
         this.gameChatPanel.clear();
@@ -916,6 +1209,7 @@ public final class GamePanel extends javax.swing.JPanel {
         this.feedbackPanel.clear();
         this.btnConcede.setVisible(false);
         this.btnSkipToNextTurn.setVisible(false);
+        setPhasePickerAllowed(false);
         this.btnSwitchHands.setVisible(false);
         this.btnStopWatching.setVisible(false);
         this.pnlReplay.setVisible(true);
@@ -932,6 +1226,8 @@ public final class GamePanel extends javax.swing.JPanel {
      * Closes the game and it's resources
      */
     public void removeGame() {
+        phasePicker.setVisible(false);
+        gearMenu.setVisible(false);
         Component c = this.getParent();
         while (c != null && !(c instanceof GamePane)) {
             c = c.getParent();
@@ -961,12 +1257,9 @@ public final class GamePanel extends javax.swing.JPanel {
         this.players.clear();
         this.playersWhoLeft.clear();
         this.pnlBattlefield.removeAll();
-        //arrange players in a circle with the session player at the bottom left
+
+        // table seats: 0 = you (bottom-center), then opponents in turn order (left -> across -> right)
         int numSeats = game.getPlayers().size();
-        int numColumns = (numSeats + 1) / 2;
-        boolean oddNumber = (numColumns > 1 && numSeats % 2 == 1);
-        int col = 0;
-        int row = 1;
         int playerSeat = 0;
         if (playerId != null) {
             for (PlayerView player : game.getPlayers()) {
@@ -976,94 +1269,30 @@ public final class GamePanel extends javax.swing.JPanel {
                 playerSeat++;
             }
         }
-        PlayerView player = game.getPlayers().get(playerSeat);
-        PlayAreaPanel playAreaPanel = new PlayAreaPanel(player, bigCard, gameId, game.getPriorityTime(), this,
-                new PlayAreaPanelOptions(game.isPlayer(), player.isHuman(), game.isPlayer(),
-                        game.isRollbackTurnsAllowed(), row == 0));
-        players.put(player.getPlayerId(), playAreaPanel);
-        playersWhoLeft.put(player.getPlayerId(), false);
-        GridBagConstraints c = new GridBagConstraints();
-        c.fill = GridBagConstraints.BOTH;
-        c.weightx = 0.5;
-        c.weighty = 0.5;
-        if (oddNumber) {
-            c.gridwidth = 2;
-        }
-        c.gridx = col;
-        c.gridy = 0;
 
-        // Top panel (row=0)
-        JPanel topPanel = new JPanel();
-        topPanel.setOpaque(false);
-
-        // Bottom panel (row=1)
-        JPanel bottomPanel = new JPanel();
-        bottomPanel.setOpaque(false);
-        topPanel.setLayout(new GridBagLayout());
-        bottomPanel.setLayout(new GridBagLayout());
-
-        bottomPanel.add(playAreaPanel, c);
-        playAreaPanel.setVisible(true);
-        if (oddNumber) {
-            col++;
-        }
-        int playerNum = playerSeat + 1;
-        if (playerNum >= numSeats) {
-            playerNum = 0;
-        }
-        while (true) {
-            if (row == 1) {
-                col++;
-            } else {
-                col--;
-            }
-            if (col >= numColumns) {
-                row = 0;
-                col = numColumns - 1;
-            }
-            player = game.getPlayers().get(playerNum);
-            PlayAreaPanel playerPanel = new PlayAreaPanel(player, bigCard, gameId, game.getPriorityTime(), this,
-                    new PlayAreaPanelOptions(game.isPlayer(), player.isHuman(), false, game.isRollbackTurnsAllowed(),
-                            row == 0));
-            players.put(player.getPlayerId(), playerPanel);
+        int seatIndex = 0;
+        int playerNum = playerSeat;
+        do {
+            PlayerView player = game.getPlayers().get(playerNum);
+            boolean isLocalSeat = seatIndex == 0;
+            PlayAreaPanel playAreaPanel = new PlayAreaPanel(player, bigCard, gameId, game.getPriorityTime(), this,
+                    new PlayAreaPanelOptions(game.isPlayer(), player.isHuman(), isLocalSeat && game.isPlayer(),
+                            game.isRollbackTurnsAllowed(), !isLocalSeat));
+            players.put(player.getPlayerId(), playAreaPanel);
             playersWhoLeft.put(player.getPlayerId(), false);
-            c = new GridBagConstraints();
-            c.fill = GridBagConstraints.BOTH;
-            c.weightx = 0.5;
-            c.weighty = 0.5;
-            c.gridx = col;
-            c.gridy = 0;
+            this.pnlBattlefield.add(playAreaPanel, Integer.valueOf(seatIndex));
+            playAreaPanel.setVisible(true);
 
-            if (row == 0) {
-                topPanel.add(playerPanel, c);
-            } else {
-                bottomPanel.add(playerPanel, c);
-            }
+            seatIndex++;
+            playerNum = (playerNum + 1) % numSeats;
+        } while (playerNum != playerSeat);
 
-            playerPanel.setVisible(true);
-            playerNum++;
-            if (playerNum >= numSeats) {
-                playerNum = 0;
-            }
-            if (playerNum == playerSeat) {
-                break;
-            }
-        }
-
-        // set init sizes
+        // every seat is a playmat (battlefield + zone column)
         for (PlayAreaPanel p : players.values()) {
-            p.getPlayerPanel().sizePlayerPanel(false);
+            p.setPlaymatMode(true);
         }
-
-        GridBagConstraints panelC = new GridBagConstraints();
-        panelC.fill = GridBagConstraints.BOTH;
-        panelC.weightx = 0.5;
-        panelC.weighty = 0.5;
-        panelC.gridwidth = 1;
-        panelC.gridy = 0;
-        this.pnlBattlefield.add(topPanel, panelC);
-        panelC.gridy = 1;
-        this.pnlBattlefield.add(bottomPanel, panelC);
+        this.pnlBattlefield.revalidate();
+        this.pnlBattlefield.repaint();
     }
 
     public synchronized void updateGame(int messageId, GameView game) {
@@ -1147,6 +1376,10 @@ public final class GamePanel extends javax.swing.JPanel {
         this.txtActivePlayer.setText(lastGameData.game.getActivePlayerName());
         this.txtPriority.setText(lastGameData.game.getPriorityPlayerName());
         this.txtTurn.setText(Integer.toString(lastGameData.game.getTurn()));
+        phaseBadge.update(lastGameData.game.getTurn(),
+                lastGameData.game.getStep() == null ? "" : lastGameData.game.getStep().toString(),
+                lastGameData.game.getActivePlayerName(),
+                playerId != null && playerId.equals(lastGameData.game.getActivePlayerId()));
 
         List<UUID> possibleAttackers = new ArrayList<>();
         if (lastGameData.options != null && lastGameData.options.containsKey(Constants.Option.POSSIBLE_ATTACKERS)) {
@@ -1280,37 +1513,14 @@ public final class GamePanel extends javax.swing.JPanel {
 
         for (PlayerView player : lastGameData.game.getPlayers()) {
             if (player.hasLeft() && !playersWhoLeft.get(player.getPlayerId())) {
-                PlayAreaPanel playerLeftPanel = players.get(player.getPlayerId());
+                // table seats keep their place when a player leaves (TableSeatLayoutManager);
+                // the playmat greys the seat out and shows "left"
                 playersWhoLeft.put(player.getPlayerId(), true);
-
-                Container parent = playerLeftPanel.getParent();
-                GridBagLayout layout = (GridBagLayout) parent.getLayout();
-
-                for (Component otherPanel : parent.getComponents()) {
-
-                    if (otherPanel instanceof PlayAreaPanel) {
-                        GridBagConstraints gbc = layout.getConstraints(otherPanel);
-                        if (gbc.weightx > 0.1) {
-                            gbc.weightx = 0.99;
-                        }
-                        gbc.fill = GridBagConstraints.BOTH;
-                        gbc.anchor = GridBagConstraints.WEST;
-                        if (gbc.gridx > 0) {
-                            gbc.anchor = GridBagConstraints.EAST;
-                        }
-                        if (otherPanel == playerLeftPanel) {
-                            gbc.weightx = 0.01;
-                            Dimension d = playerLeftPanel.getPreferredSize();
-                            d.width = 95;
-                            otherPanel.setPreferredSize(d);
-                        }
-                        parent.remove(otherPanel);
-                        parent.add(otherPanel, gbc);
-                    }
+                PlayAreaPanel playerLeftPanel = players.get(player.getPlayerId());
+                if (playerLeftPanel != null) {
+                    playerLeftPanel.setPlayerLeft(true);
+                    playerLeftPanel.repaint();
                 }
-
-                parent.validate();
-                parent.repaint();
             }
         }
 
@@ -1467,6 +1677,19 @@ public final class GamePanel extends javax.swing.JPanel {
                 if (butt != null) butt.setPressState(true);
             }
         }
+
+        /**
+         * Hotkey name of the first pressed skip button (picker order), or null if none is pressed.
+         */
+        public String getActiveHotkey() {
+            for (skipButton butt : new skipButton[]{untilNextMain, untilEndOfTurn, turn, allTurns,
+                    untilUntilEndStepBeforeMyTurn, untilStackResolved}) {
+                if (butt.pressState) {
+                    return butt.hotkeyName;
+                }
+            }
+            return null;
+        }
     }
 
     private void updateSkipButtons() {
@@ -1485,6 +1708,36 @@ public final class GamePanel extends javax.swing.JPanel {
         btnSkipStack.setBorder(skipButtons.untilStackResolved.getBorder());
         btnSkipToYourTurn.setBorder(skipButtons.allTurns.getBorder());
         btnSkipToEndStepBeforeYourTurn.setBorder(skipButtons.untilUntilEndStepBeforeMyTurn.getBorder());
+
+        // phase picker: highlight the same active skip (null during initComponents, before the picker exists)
+        if (phasePicker != null) {
+            phasePicker.setActive(keyToPickerAction(skipButtons.getActiveHotkey()));
+        }
+    }
+
+    /**
+     * Maps a skip hotkey (KEY_CONTROL_*) to its phase picker action; null for none/unknown.
+     */
+    private static PhasePickerAction keyToPickerAction(String key) {
+        if (key == null) {
+            return null;
+        }
+        switch (key) {
+            case KEY_CONTROL_NEXT_TURN:
+                return PhasePickerAction.TO_NEXT_TURN;
+            case KEY_CONTROL_END_STEP:
+                return PhasePickerAction.TO_END_OF_TURN;
+            case KEY_CONTROL_MAIN_STEP:
+                return PhasePickerAction.TO_NEXT_MAIN;
+            case KEY_CONTROL_YOUR_TURN:
+                return PhasePickerAction.TO_YOUR_TURN;
+            case KEY_CONTROL_SKIP_STACK:
+                return PhasePickerAction.SKIP_STACK;
+            case KEY_CONTROL_PRIOR_END:
+                return PhasePickerAction.TO_END_STEP_BEFORE_YOUR_TURN;
+            default:
+                return null;
+        }
     }
 
     /**
@@ -1502,6 +1755,7 @@ public final class GamePanel extends javax.swing.JPanel {
 
     private void displayStack(GameView game, BigCard bigCard, FeedbackPanel feedbackPanel, UUID gameId) {
         this.stackObjects.loadCards(game.getStack(), bigCard, gameId, true);
+        gameBoardPane.setStackVisible(GameBoardPane.isStackPopupVisible(game.getStack().size()));
     }
 
     private void updateActivePhase(PhaseStep currentStep) {
@@ -2115,6 +2369,7 @@ public final class GamePanel extends javax.swing.JPanel {
 
         holdingPriority = false;
         txtHoldPriority.setVisible(false);
+        phaseBadge.setHoldPriority(false);
         setMenuStates(
                 PreferencesDialog.getCachedValue(KEY_GAME_MANA_AUTOPAYMENT, "true").equals("true"),
                 PreferencesDialog.getCachedValue(KEY_GAME_MANA_AUTOPAYMENT_ONLY_ONE, "true").equals("true"),
@@ -2336,7 +2591,8 @@ public final class GamePanel extends javax.swing.JPanel {
         userChatPanel.setParentChat(gameChatPanel);
         userChatPanel.useExtendedView(ChatPanelBasic.VIEW_MODE.CHAT);
         userChatPanel.setChatType(ChatPanelBasic.ChatType.GAME);
-        gameChatPanel.setConnectedChat(userChatPanel);
+        // no connected chat: the user chat panel is not shown on the full-screen board, so non-game messages
+        // (connection, timeouts, watchers, talk/whispers) go to the visible game log like the game messages
         gameChatPanel.disableInput();
         gameChatPanel.setMinimumSize(new java.awt.Dimension(100, 48));
         handContainer = new HandPanel();
@@ -2610,9 +2866,25 @@ public final class GamePanel extends javax.swing.JPanel {
                 //if (isUserImputActive()) return;
                 if (isChatInputActive()) {
                     KeyboardFocusManager.getCurrentKeyboardFocusManager().clearFocusOwner();
-                } else if (!isUserImputActive()) {
+                } else if (!isUserImputActive() && userChatPanel.isShowing()) {
                     userChatPanel.getTxtMessageInputComponent().requestFocusInWindow();
                 }
+            }
+        });
+
+        // Esc closes the board overlays (phase picker, game log, card detail). Enabled only while one of them is open:
+        // a disabled action does not consume the key, so Esc keeps reaching any other binding (dialogs, popup menus)
+        // when they are closed. The gear menu is a JPopupMenu and closes on Esc by itself.
+        this.getInputMap(c).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "BOARD_OVERLAYS_CLOSE");
+        this.getActionMap().put("BOARD_OVERLAYS_CLOSE", new AbstractAction() {
+            @Override
+            public boolean isEnabled() {
+                return isAnyBoardOverlayVisible();
+            }
+
+            @Override
+            public void actionPerformed(ActionEvent actionEvent) {
+                closeBoardOverlays();
             }
         });
 
@@ -2943,6 +3215,65 @@ public final class GamePanel extends javax.swing.JPanel {
         updateSkipButtons();
     }
 
+    private void togglePhasePicker() {
+        if (phasePicker.isVisible()) {
+            phasePicker.setVisible(false);
+            return;
+        }
+        if (!phaseBadge.isClickable()) {
+            return; // watching or replay: the badge is a read-only display, no skips
+        }
+        Dimension size = phasePicker.getPreferredSize();
+        Rectangle badge = phaseBadge.getBounds();
+        int x = Math.max(0, badge.x - size.width - 8);
+        int y = Math.max(0, badge.y + badge.height / 2 - size.height / 2);
+        phasePicker.setBounds(x, y, size.width, size.height);
+        gameBoardPane.moveToFront(phasePicker); // in front of an open log overlay
+        phasePicker.setVisible(true);
+    }
+
+    /**
+     * Playing: the phase badge opens the picker. Watching/replay: the badge stays as a read-only turn/step display
+     * and the picker is closed and cannot open.
+     */
+    private void setPhasePickerAllowed(boolean allowed) {
+        phaseBadge.setClickable(allowed);
+        if (!allowed) {
+            phasePicker.setVisible(false);
+        }
+    }
+
+    /**
+     * Phase picker buttons run exactly the handlers the F-keys run.
+     */
+    private void triggerPhasePickerAction(PhasePickerAction action) {
+        switch (action) {
+            case TO_NEXT_TURN:
+                btnEndTurnActionPerformed(null);
+                break;
+            case TO_END_OF_TURN:
+                btnUntilEndOfTurnActionPerformed(null);
+                break;
+            case TO_NEXT_MAIN:
+                btnUntilNextMainPhaseActionPerformed(null);
+                break;
+            case TO_YOUR_TURN:
+                btnPassPriorityUntilNextYourTurnActionPerformed(null);
+                break;
+            case SKIP_STACK:
+                btnPassPriorityUntilStackResolvedActionPerformed(null);
+                break;
+            case TO_END_STEP_BEFORE_YOUR_TURN:
+                btnSkipToEndStepBeforeYourTurnActionPerformed(null);
+                break;
+            case CANCEL_SKIP:
+                restorePriorityActionPerformed(null);
+                break;
+            default:
+                throw new IllegalArgumentException("unknown phase picker action " + action);
+        }
+    }
+
     private void mouseClickPhaseBar(MouseEvent evt) {
         if (SwingUtilities.isLeftMouseButton(evt)) {
             PreferencesDialog.main(new String[]{PreferencesDialog.OPEN_PHASES_TAB});
@@ -3195,6 +3526,7 @@ public final class GamePanel extends javax.swing.JPanel {
         if (holdingPriority != holdPriority) {
             holdingPriority = holdPriority;
             txtHoldPriority.setVisible(holdPriority);
+            phaseBadge.setHoldPriority(holdPriority); // txtHoldPriority is no longer shown: the badge carries the marker
             if (holdPriority) {
                 SessionHandler.sendPlayerAction(PlayerAction.HOLD_PRIORITY, gameId, null);
             } else {

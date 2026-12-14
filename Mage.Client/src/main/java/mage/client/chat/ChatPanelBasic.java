@@ -320,6 +320,13 @@ public class ChatPanelBasic extends javax.swing.JPanel {
         return txtConversation.getText();
     }
 
+    /**
+     * Document of the conversation pane (game log / chat text), e.g. to listen for new entries.
+     */
+    public javax.swing.text.Document getConversationDocument() {
+        return txtConversation.getDocument();
+    }
+
     public ChatPanelBasic getConnectedChat() {
         return connectedChat;
     }

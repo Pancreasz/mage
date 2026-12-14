@@ -7,6 +7,7 @@ import mage.client.components.HoverButton;
 import mage.client.components.MageRoundPane;
 import mage.client.components.ext.dlg.DialogManager;
 import mage.client.dialog.PreferencesDialog;
+import mage.client.game.board.PlaymatLayout;
 import mage.client.util.CardsViewUtil;
 import mage.client.util.GUISizeHelper;
 import mage.client.util.ImageHelper;
@@ -99,9 +100,23 @@ public class PlayerPanelExt extends javax.swing.JPanel {
      * Refresh full panel's components due actual GUI settings
      */
     public void fullRefresh(float guiScaleMod) {
+        // playmat mode: the old components are thrown away, so forget them and re-apply the mode to the new ones
+        boolean wasPlaymatMode = this.playmatMode;
+        this.playmatMode = false;
+        this.playmatMoves.clear();
+        for (Component c : this.playmatClickForwarded) {
+            c.removeMouseListener(this.playmatBlockClick);
+        }
+        this.playmatClickForwarded.clear();
         this.cleanUp();
         this.removeAll();
+        // the mana maps are filled by initComponents(); without this they keep the old labels and buttons
+        this.manaLabels.clear();
+        this.manaButtons.clear();
         this.createAllComponents(guiScaleMod);
+        if (wasPlaymatMode) {
+            setPlaymatMode(true);
+        }
         this.invalidate();
     }
 
@@ -167,7 +182,7 @@ public class PlayerPanelExt extends javax.swing.JPanel {
                     PlayerPanelExt.this.avatar.setTopText(text);
                     PlayerPanelExt.this.avatar.setTopTextColor(textColor);
                     PlayerPanelExt.this.timerLabel.setText(text);
-                    PlayerPanelExt.this.timerLabel.setForeground(foregroundColor);
+                    PlayerPanelExt.this.setTimerLabelForeground(textColor, foregroundColor);
                     PlayerPanelExt.this.avatar.repaint();
                 });
             });
@@ -371,6 +386,7 @@ public class PlayerPanelExt extends javax.swing.JPanel {
                     path = "/avatars/special/" + avatarId + ".gif";
                 }
                 Image image = ImageHelper.getImageFromResources(path);
+                setPlaymatAvatarImage(image);
                 Rectangle buttonRect = new Rectangle(sizeMod(80), sizeMod(80));
                 BufferedImage buttonImage = ImageHelper.getResizedImage(BufferedImageBuilder.bufferImage(image, BufferedImage.TYPE_INT_ARGB), buttonRect);
                 this.avatar.update(this.player.getName(), buttonImage, buttonImage, buttonImage, buttonImage, buttonRect);
@@ -397,7 +413,7 @@ public class PlayerPanelExt extends javax.swing.JPanel {
                     foregroundColor = Color.BLACK;
                 }
                 this.avatar.setTopTextColor(textColor);
-                this.timerLabel.setForeground(foregroundColor);
+                setTimerLabelForeground(textColor, foregroundColor);
             }
             if (player.isTimerActive()) {
                 this.timer.resume();
@@ -435,6 +451,12 @@ public class PlayerPanelExt extends javax.swing.JPanel {
         }
 
         update(player.getManaPool());
+
+        if (playmatMode) {
+            // counters, floating mana and fonts changed: re-place the zone column
+            layoutPlaymat();
+            repaint();
+        }
     }
 
     private void resetBackgroundColor() {
@@ -1017,6 +1039,10 @@ public class PlayerPanelExt extends javax.swing.JPanel {
     }// </editor-fold>//GEN-END:initComponents
 
     public void sizePlayerPanel(boolean smallMode) {
+        if (playmatMode) {
+            // the playmat seat decides the size (see setPlaymatMode)
+            return;
+        }
         // TODO: after few releases - delete small mode code, no needs anymore with gui scale, 2024-08-12
         int extraForMe = this.isMe ? PANEL_HEIGHT_EXTRA_FOR_ME : 0;
         if (smallMode) {
@@ -1081,6 +1107,510 @@ public class PlayerPanelExt extends javax.swing.JPanel {
         } else {
             return cardTypesPresent.size();
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Playmat mode (hand-written; initComponents() and its GroupLayout stay untouched).
+    // The existing components, with their handlers, are moved into the seat's zone column or strip
+    // (see mage.client.game.board.PlaymatLayout and PlayAreaPanel). Leaving the mode puts every component back
+    // into its old parent and restores the old layouts.
+    // ------------------------------------------------------------------------------------------------------------
+
+    private static final ManaType[] PLAYMAT_MANA_ORDER = {
+            ManaType.WHITE, ManaType.BLUE, ManaType.BLACK, ManaType.RED, ManaType.GREEN, ManaType.COLORLESS
+    };
+
+    private static final class PlaymatMove {
+        final Component component;
+        final Container parent;
+        final Rectangle bounds;
+        final boolean visible;
+        final Font font;
+        final int horizontalAlignment;
+
+        PlaymatMove(Component component) {
+            this.component = component;
+            this.parent = component.getParent();
+            this.bounds = component.getBounds();
+            this.visible = component.isVisible();
+            this.font = component.getFont();
+            if (component instanceof JLabel) {
+                this.horizontalAlignment = ((JLabel) component).getHorizontalAlignment();
+            } else if (component instanceof AbstractButton) {
+                this.horizontalAlignment = ((AbstractButton) component).getHorizontalAlignment();
+            } else {
+                this.horizontalAlignment = -1;
+            }
+        }
+
+        void restore() {
+            parent.add(component);
+            component.setBounds(bounds);
+            component.setVisible(visible);
+            component.setFont(font);
+            if (horizontalAlignment >= 0) {
+                if (component instanceof JLabel) {
+                    ((JLabel) component).setHorizontalAlignment(horizontalAlignment);
+                } else if (component instanceof AbstractButton) {
+                    ((AbstractButton) component).setHorizontalAlignment(horizontalAlignment);
+                }
+            }
+        }
+    }
+
+    private boolean playmatMode;
+    private LayoutManager playmatSavedLayout;
+    private LayoutManager playmatSavedBackgroundLayout;
+    private final ArrayList<PlaymatMove> playmatMoves = new ArrayList<>();
+    private PlaymatLayout.Result playmatCells; // relative to this panel
+    private PlaymatLayout.PileSlots[] playmatPileSlots; // relative to this panel, PlaymatLayout.Result#piles() order
+    private Image playmatAvatarImage;
+    private int playmatAvatarIconSize = -1;
+    // monarch / initiative / city's blessing: shown on the avatar in the old layout, on the name strip here
+    private JLabel playmatMonarch;
+    private JLabel playmatInitiative;
+    private JLabel playmatCitysBlessing;
+    // the whole player block (name, life, status row) is the player click target, like the old avatar
+    private final java.util.List<Component> playmatClickForwarded = new ArrayList<>();
+    private final java.awt.event.MouseAdapter playmatBlockClick = new java.awt.event.MouseAdapter() {
+        @Override
+        public void mousePressed(java.awt.event.MouseEvent e) {
+            PlaymatLayout.Result cells = playmatCells;
+            if (!playmatMode || cells == null || !SwingUtilities.isLeftMouseButton(e)) {
+                return;
+            }
+            Point p = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), PlayerPanelExt.this);
+            if (playerBlock(cells).contains(p)) {
+                btnPlayer.doClick(); // existing handler: choose this player
+            }
+        }
+    };
+
+    public boolean isPlaymatMode() {
+        return playmatMode;
+    }
+
+    /**
+     * Playmat mode: this panel becomes the seat's zone column (or strip) - small avatar + name, large life, hand
+     * count, status row (timer, floating mana, non-zero counters, hints/cheat buttons) and the four piles
+     * (command zone, exile, library, graveyard). The cells come from {@link #setPlaymatCells}.
+     */
+    public void setPlaymatMode(boolean enabled) {
+        if (enabled == playmatMode) {
+            return;
+        }
+        if (enabled) {
+            enterPlaymatMode();
+        } else {
+            leavePlaymatMode();
+        }
+        revalidate();
+        repaint();
+    }
+
+    private void enterPlaymatMode() {
+        // detach the GroupLayouts before moving anything: Container.remove() would otherwise drop the components
+        // from their groups and the old layout could not be restored
+        playmatSavedLayout = getLayout();
+        playmatSavedBackgroundLayout = panelBackground.getLayout();
+        setLayout(null);
+        panelBackground.setLayout(null);
+
+        playmatMoves.clear();
+        for (Component c : panelBackground.getComponents()) {
+            if (c != zonesPanel) {
+                moveToPlaymat(c);
+            }
+        }
+        // the command zone, hints and cheat buttons live in the small zones panel (null layout)
+        moveToPlaymat(commandZone);
+        moveToPlaymat(commandLabel);
+        moveToPlaymat(toolHintsHelper);
+        moveToPlaymat(cheat);
+        remove(panelBackground);
+        playmatMode = true;
+
+        // the 80 px avatar doesn't fit the mat: its name, life and timer are shown by btnPlayer, lifeLabel and
+        // timerLabel; btnPlayer keeps the avatar's click (choose this player) and the highlight borders
+        avatar.setVisible(false);
+        btnPlayer.setVisible(true);
+        btnPlayer.setFocusable(false); // board overlays never take keyboard focus (F-key hotkeys)
+        btnPlayer.setHorizontalAlignment(SwingConstants.LEFT);
+        btnPlayer.setIconTextGap(sizeMod(4));
+        if (playmatAvatarImage == null) {
+            playmatAvatarImage = ImageHelper.getImageFromResources(DEFAULT_AVATAR_PATH);
+        }
+        playmatAvatarIconSize = -1;
+        // FlatLaf gives text buttons a 72 px minimum width; the status row has no room for it
+        toolHintsHelper.putClientProperty("JComponent.minimumWidth", 0);
+        toolHintsHelper.setMargin(new Insets(0, sizeMod(4), 0, sizeMod(4)));
+        if (Color.BLACK.equals(timerLabel.getForeground())) {
+            timerLabel.setForeground(PreferencesDialog.getCurrentTheme().getTextColor());
+        }
+        playmatMonarch = playmatDesignationLabel("/info/crown.png", "The Monarch");
+        playmatInitiative = playmatDesignationLabel("/info/initiative.png", "Have the Initiative");
+        playmatCitysBlessing = playmatDesignationLabel("/info/city_blessing.png", DesignationType.CITYS_BLESSING.toString());
+        // clicks on the passive parts of the player block choose the player (buttons keep their own clicks)
+        playmatClickForwarded.clear();
+        for (Component c : new Component[]{this, life, lifeLabel, hand, handLabel, timerLabel, poison, poisonLabel,
+                energy, energyLabel, experience, experienceLabel, rad, radLabel, ticket, ticketLabel,
+                playmatMonarch, playmatInitiative, playmatCitysBlessing}) {
+            c.addMouseListener(playmatBlockClick);
+            playmatClickForwarded.add(c);
+        }
+        layoutPlaymat();
+    }
+
+    private JLabel playmatDesignationLabel(String path, String tooltip) {
+        JLabel label = new JLabel(new ImageIcon(ImageHelper.getImageFromResourcesScaledToHeight(path, sizeMod(16))));
+        label.setToolTipText(tooltip);
+        label.setVisible(false);
+        add(label);
+        return label;
+    }
+
+    private static Rectangle playerBlock(PlaymatLayout.Result cells) {
+        return cells.nameStrip.union(cells.life).union(cells.status);
+    }
+
+    private void moveToPlaymat(Component c) {
+        if (c == null || c.getParent() == null || c.getParent() == this) {
+            return;
+        }
+        playmatMoves.add(new PlaymatMove(c));
+        c.getParent().remove(c);
+        add(c);
+    }
+
+    private void leavePlaymatMode() {
+        playmatMode = false;
+        for (Component c : playmatClickForwarded) {
+            c.removeMouseListener(playmatBlockClick);
+        }
+        playmatClickForwarded.clear();
+        for (JLabel label : new JLabel[]{playmatMonarch, playmatInitiative, playmatCitysBlessing}) {
+            if (label != null) {
+                remove(label);
+            }
+        }
+        playmatMonarch = null;
+        playmatInitiative = null;
+        playmatCitysBlessing = null;
+        for (PlaymatMove move : playmatMoves) {
+            remove(move.component);
+            move.restore();
+        }
+        playmatMoves.clear();
+        add(panelBackground);
+        panelBackground.setLayout(playmatSavedBackgroundLayout);
+        setLayout(playmatSavedLayout);
+        btnPlayer.setIcon(null);
+        playmatAvatarIconSize = -1;
+    }
+
+    /**
+     * Zone cells for playmat mode, in the seat's coordinates; this panel covers {@code seat.zones}.
+     *
+     * @param pileSlots content slots per pile, {@link PlaymatLayout.Result#piles()} order, seat coordinates
+     */
+    public void setPlaymatCells(PlaymatLayout.Result seat, PlaymatLayout.PileSlots[] pileSlots) {
+        int dx = -seat.zones.x;
+        int dy = -seat.zones.y;
+        this.playmatCells = seat.translated(dx, dy);
+        PlaymatLayout.PileSlots[] own = new PlaymatLayout.PileSlots[pileSlots == null ? 0 : pileSlots.length];
+        for (int i = 0; i < own.length; i++) {
+            own[i] = pileSlots[i] == null ? null : pileSlots[i].translated(dx, dy);
+        }
+        this.playmatPileSlots = own;
+        if (playmatMode) {
+            // only bounds change here; Swing repaints moved/resized components itself
+            layoutPlaymat();
+        }
+    }
+
+    /** Pile button size (the graveyard, exile and command zone icons; the library icon is 2 px smaller). */
+    public Dimension getPlaymatPileIconSize() {
+        return new Dimension(sizeMod(21), sizeMod(21));
+    }
+
+    /** Room for a pile count up to 99 (bigger counts switch to a smaller font, see update). */
+    public Dimension getPlaymatPileCountSize() {
+        FontMetrics fm = getFontMetrics(fontValuesNonZero);
+        return new Dimension(fm.stringWidth("99") + sizeMod(4), fm.getAscent() + fm.getDescent());
+    }
+
+    private void setPlaymatAvatarImage(Image image) {
+        playmatAvatarImage = image;
+        playmatAvatarIconSize = -1;
+        if (playmatMode) {
+            updatePlaymatAvatarIcon();
+        }
+    }
+
+    private void setTimerLabelForeground(Color textColor, Color foregroundColor) {
+        if (playmatMode) {
+            // dark mat: the bright variants (as on the avatar) or the theme's text color instead of black
+            timerLabel.setForeground(textColor != null ? textColor : PreferencesDialog.getCurrentTheme().getTextColor());
+        } else {
+            timerLabel.setForeground(foregroundColor);
+        }
+    }
+
+    @Override
+    public void doLayout() {
+        if (playmatMode) {
+            layoutPlaymat();
+        } else {
+            super.doLayout();
+        }
+    }
+
+    private void layoutPlaymat() {
+        PlaymatLayout.Result cells = playmatCells;
+        if (!playmatMode || cells == null) {
+            return;
+        }
+        layoutPlaymatNameStrip(cells.nameStrip);
+        layoutPlaymatLife(cells.life);
+        layoutPlaymatStatus(cells.status);
+        placePlaymatPile(0, commandZone, commandLabel);
+        placePlaymatPile(1, exileZone, exileLabel);
+        placePlaymatPile(2, library, libraryLabel);
+        placePlaymatPile(3, grave, graveLabel);
+    }
+
+    private void layoutPlaymatNameStrip(Rectangle cell) {
+        // designation icons right-aligned in the strip, the name button takes the rest
+        JLabel[] icons = {playmatMonarch, playmatInitiative, playmatCitysBlessing};
+        boolean[] active = {
+                player != null && player.isMonarch(),
+                player != null && player.isInitiative(),
+                player != null && player.getDesignationNames().contains(DesignationType.CITYS_BLESSING.toString())
+        };
+        int gap = sizeMod(2);
+        int right = cell.x + cell.width;
+        for (int i = 0; i < icons.length; i++) {
+            JLabel icon = icons[i];
+            if (icon == null) {
+                continue;
+            }
+            Dimension size = icon.getPreferredSize();
+            boolean show = active[i] && cell.height >= size.height / 2 && right - size.width - gap >= cell.x + cell.width / 2;
+            if (show) {
+                right -= size.width + gap;
+                icon.setBounds(right, cell.y + (cell.height - size.height) / 2, size.width, Math.min(size.height, cell.height));
+            }
+            icon.setVisible(show);
+        }
+        btnPlayer.setBounds(cell.x, cell.y, Math.max(0, right - cell.x - (right < cell.x + cell.width ? gap : 0)), cell.height);
+        btnPlayer.setVisible(!cell.isEmpty());
+        updatePlaymatAvatarIcon();
+    }
+
+    private void updatePlaymatAvatarIcon() {
+        Insets insets = btnPlayer.getInsets();
+        int size = Math.min(btnPlayer.getHeight() - insets.top - insets.bottom, sizeMod(32));
+        if (playmatAvatarImage == null || size < 12) {
+            if (btnPlayer.getIcon() != null) {
+                btnPlayer.setIcon(null);
+            }
+            playmatAvatarIconSize = -1;
+            return;
+        }
+        if (size != playmatAvatarIconSize) {
+            BufferedImage scaled = ImageHelper.getResizedImage(
+                    BufferedImageBuilder.bufferImage(playmatAvatarImage, BufferedImage.TYPE_INT_ARGB), new Rectangle(size, size));
+            btnPlayer.setIcon(new ImageIcon(scaled));
+            playmatAvatarIconSize = size;
+        }
+    }
+
+    private void layoutPlaymatLife(Rectangle cell) {
+        boolean room = cell.width > 0 && cell.height > 0;
+        int pad = sizeMod(3);
+        int iconSize = Math.min(sizeMod(18), Math.max(0, cell.height));
+        int cy = cell.y + cell.height / 2;
+
+        // hand count, right-aligned
+        Dimension handPref = handLabel.getPreferredSize();
+        int handX = cell.x + cell.width - pad - (iconSize + 1 + handPref.width);
+        boolean handFits = room && handX >= cell.x + pad;
+        hand.setVisible(handFits);
+        handLabel.setVisible(handFits);
+        if (handFits) {
+            hand.setBounds(handX, cy - iconSize / 2, iconSize, iconSize);
+            handLabel.setBounds(handX + iconSize + 1, cell.y, handPref.width, cell.height);
+        } else {
+            handX = cell.x + cell.width;
+        }
+
+        // life: as large as the cell allows, the heart icon only if there is room for it
+        String text = lifeLabel.getText() == null ? "" : lifeLabel.getText();
+        int space = Math.max(0, handX - pad - (cell.x + pad));
+        Font font = fontValuesNonZero.deriveFont(Font.BOLD, Math.max(9f, Math.min(sizeMod(40f), cell.height * 0.8f)));
+        FontMetrics fm = getFontMetrics(font);
+        boolean heart = fm.stringWidth(text) + iconSize + pad <= space;
+        while (!heart && font.getSize2D() > 9f && fm.stringWidth(text) > space) {
+            font = font.deriveFont(font.getSize2D() - 1f);
+            fm = getFontMetrics(font);
+        }
+        if (!font.equals(lifeLabel.getFont())) {
+            lifeLabel.setFont(font);
+        }
+        lifeLabel.setHorizontalAlignment(SwingConstants.LEFT);
+        int x = cell.x + pad;
+        life.setVisible(room && heart);
+        if (heart) {
+            life.setBounds(x, cy - iconSize / 2, iconSize, iconSize);
+            x += iconSize + pad;
+        }
+        lifeLabel.setBounds(x, cell.y, Math.max(0, Math.min(fm.stringWidth(text) + 4, handX - x)), cell.height);
+        lifeLabel.setVisible(room);
+    }
+
+    private void layoutPlaymatStatus(Rectangle cell) {
+        // everything that can appear in the status row
+        java.util.List<Component> candidates = new ArrayList<>();
+        candidates.add(timerLabel);
+        for (ManaType type : PLAYMAT_MANA_ORDER) {
+            JLabel label = manaLabelFor(type);
+            if (label != null) {
+                candidates.add(manaButtons.get(label));
+                candidates.add(label);
+            }
+        }
+        Component[][] counters = {
+                {poison, poisonLabel}, {energy, energyLabel}, {experience, experienceLabel}, {rad, radLabel}, {ticket, ticketLabel}
+        };
+        String[] counterNames = {"poison", "energy", "experience", "rad", "ticket"};
+        for (Component[] counter : counters) {
+            Collections.addAll(candidates, counter);
+        }
+        candidates.add(toolHintsHelper);
+        candidates.add(cheat);
+
+        // what to show, in priority order: timer (timed games), floating mana, my hints / cheat buttons,
+        // then non-zero counters
+        java.util.List<Component[]> items = new ArrayList<>();
+        if (timer != null) {
+            items.add(new Component[]{timerLabel});
+        }
+        if (player != null) {
+            ManaPoolView pool = player.getManaPool();
+            for (ManaType type : PLAYMAT_MANA_ORDER) {
+                JLabel label = manaLabelFor(type);
+                if (label != null && pool != null && manaAmount(pool, type) > 0) {
+                    items.add(new Component[]{manaButtons.get(label), label});
+                }
+            }
+        }
+        if (isMe) {
+            items.add(new Component[]{toolHintsHelper});
+            if (SessionHandler.isTestMode()) {
+                items.add(new Component[]{cheat});
+            }
+        }
+        if (player != null) {
+            for (int i = 0; i < counters.length; i++) {
+                if (counterOfName(player, counterNames[i]) != 0) {
+                    items.add(counters[i]);
+                }
+            }
+        }
+
+        // flow into as many rows as fit; what doesn't fit stays hidden (the name tooltip still lists counters)
+        Map<Component, Rectangle> placed = new HashMap<>();
+        if (cell.width > 0 && cell.height > 0) {
+            int gap = sizeMod(4);
+            int rowH = Math.min(cell.height, Math.max(sizeMod(18), getFontMetrics(fontValuesNonZero).getHeight()));
+            int rows = Math.max(1, cell.height / Math.max(1, rowH));
+            int left = cell.x + sizeMod(3);
+            int right = cell.x + cell.width - sizeMod(2);
+            int top = cell.y + (cell.height - rows * rowH) / 2;
+            int x = left;
+            int row = 0;
+            for (Component[] item : items) {
+                int width = playmatItemWidth(item);
+                if (x + width > right && x > left) {
+                    row++;
+                    x = left;
+                }
+                if (row >= rows || x + width > right) {
+                    continue; // a smaller item later in the list may still fit
+                }
+                int y = top + row * rowH;
+                if (item.length == 2) {
+                    int iconSize = item[0] instanceof HoverButton ? sizeMod(15) : sizeMod(18);
+                    placed.put(item[0], new Rectangle(x, y + (rowH - iconSize) / 2, iconSize, iconSize));
+                    placed.put(item[1], new Rectangle(x + iconSize + 1, y, width - iconSize - 1, rowH));
+                    ((JLabel) item[1]).setHorizontalAlignment(SwingConstants.LEFT);
+                } else {
+                    placed.put(item[0], new Rectangle(x, y, width, rowH));
+                }
+                x += width + gap;
+            }
+        }
+        // visibility set once, from the final decision
+        for (Component c : candidates) {
+            if (c == null) {
+                continue;
+            }
+            Rectangle bounds = placed.get(c);
+            if (bounds != null) {
+                c.setBounds(bounds);
+            }
+            c.setVisible(bounds != null);
+        }
+    }
+
+    private int playmatItemWidth(Component[] item) {
+        if (item.length == 2) {
+            int iconSize = item[0] instanceof HoverButton ? sizeMod(15) : sizeMod(18);
+            return iconSize + 1 + item[1].getPreferredSize().width;
+        }
+        return item[0].getPreferredSize().width;
+    }
+
+    private JLabel manaLabelFor(ManaType type) {
+        for (Map.Entry<JLabel, ManaType> entry : manaLabels.entrySet()) {
+            if (entry.getValue() == type) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    private static int manaAmount(ManaPoolView pool, ManaType type) {
+        switch (type) {
+            case WHITE:
+                return pool.getWhite();
+            case BLUE:
+                return pool.getBlue();
+            case BLACK:
+                return pool.getBlack();
+            case RED:
+                return pool.getRed();
+            case GREEN:
+                return pool.getGreen();
+            case COLORLESS:
+                return pool.getColorless();
+            default:
+                return 0;
+        }
+    }
+
+    private void placePlaymatPile(int index, JComponent button, JLabel count) {
+        PlaymatLayout.PileSlots slots = playmatPileSlots == null || index >= playmatPileSlots.length ? null : playmatPileSlots[index];
+        if (slots == null) {
+            button.setVisible(false);
+            count.setVisible(false);
+            return;
+        }
+        button.setBounds(slots.icon);
+        button.setVisible(!slots.icon.isEmpty());
+        count.setBounds(slots.count);
+        count.setHorizontalAlignment(slots.stacked ? SwingConstants.CENTER : SwingConstants.LEFT);
+        count.setVisible(!slots.count.isEmpty());
     }
 
     // Variables declaration - do not modify//GEN-BEGIN:variables

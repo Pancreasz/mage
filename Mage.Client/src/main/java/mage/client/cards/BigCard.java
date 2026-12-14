@@ -40,6 +40,8 @@ public class BigCard extends JComponent {
     protected float hue = 0.005f;
     protected float dh = 0.005f;
     protected EnlargeMode enlargeMode;
+    // pinned (game board middle-click card detail): hovering cards must not replace the shown card
+    private volatile boolean pinned;
 
     public BigCard() {
         this(false);
@@ -108,6 +110,14 @@ public class BigCard extends JComponent {
 
     public void resetCardId() {
         this.cardId = null;
+    }
+
+    public boolean isPinned() {
+        return pinned;
+    }
+
+    public void setPinned(boolean pinned) {
+        this.pinned = pinned;
     }
 
     @Override

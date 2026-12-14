@@ -92,7 +92,10 @@ public enum CombatManager {
                 target.translate(-parentPoint.x, -parentPoint.y);
                 Point attackerPoint = attackerCard.getCardLocationOnScreen().getCardPoint();
                 attackerPoint.translate(-parentPoint.x, -parentPoint.y);
-                ArrowBuilder.getBuilder().addArrow(gameId, (int) attackerPoint.getX() + 45, (int) attackerPoint.getY() + 25, (int) target.getX() + 40, (int) target.getY() - 20, attackColor, ArrowBuilder.Type.COMBAT);
+                Point anchor = p.getPlayerAnchor(); // playmat seat: player block; else the old avatar offset
+                int toX = (int) target.getX() + (anchor != null ? anchor.x : 40);
+                int toY = (int) target.getY() + (anchor != null ? anchor.y : -20);
+                ArrowBuilder.getBuilder().addArrow(gameId, (int) attackerPoint.getX() + 45, (int) attackerPoint.getY() + 25, toX, toY, attackColor, ArrowBuilder.Type.COMBAT);
             } else {
                 // attack to planeswalker
                 for (PlayAreaPanel pa : MageFrame.getGamePlayers(gameId).values()) {

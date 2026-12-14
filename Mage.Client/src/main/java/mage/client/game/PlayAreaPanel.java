@@ -4,6 +4,8 @@ import mage.client.MageFrame;
 import mage.client.SessionHandler;
 import mage.client.cards.BigCard;
 import mage.client.dialog.PreferencesDialog;
+import mage.client.game.board.PlaymatLayout;
+import mage.client.game.board.PlaymatPanel;
 import mage.client.util.GUISizeHelper;
 import mage.constants.PlayerAction;
 import mage.view.GameView;
@@ -516,6 +518,146 @@ public class PlayAreaPanel extends javax.swing.JPanel {
         if (this.allowViewHandCardsMenuItem != null) {
             this.allowViewHandCardsMenuItem.setSelected(player.getUserData().isAllowRequestHandToAll());
         }
+        // same states (and precedence) as the player panel's borders, shown on the mat's outline
+        this.playmatPanel.setHighlight(PlaymatPanel.highlightFor(
+                player.isActive(),
+                player.hasLeft(),
+                possibleTargets != null && possibleTargets.contains(player.getPlayerId()),
+                chosenTargets != null && chosenTargets.contains(player.getPlayerId())));
+        setPlayerLeft(player.hasLeft());
+    }
+
+    /**
+     * Playmat seat: the battlefield on the left, the player panel as the zone column on the right (or as a strip
+     * along the bottom of a portrait seat), drawn on a {@link PlaymatPanel}. See {@link PlaymatLayout}.
+     */
+    public void setPlaymatMode(boolean enabled) {
+        if (enabled != playmatMode) {
+            playmatMode = enabled;
+            playerPanel.setPlaymatMode(enabled);
+            if (enabled) {
+                // the BorderLayout keeps its components registered while it is detached, so it can be restored
+                savedLayout = getLayout();
+                setLayout(null);
+                add(playmatPanel); // last child = painted first, behind the battlefield and the zone column
+            } else {
+                remove(playmatPanel);
+                setLayout(savedLayout);
+            }
+            revalidate();
+            repaint();
+        } else {
+            // same mode (resize, GUI size refresh): re-layout only; changed bounds repaint themselves
+            revalidate();
+        }
+    }
+
+    public boolean isPlaymatMode() {
+        return playmatMode;
+    }
+
+    /**
+     * Where arrows aimed at this player point: the center of the player block (name, life, status), in this
+     * panel's coordinates. Null when not in playmat mode or not laid out yet (callers keep their old offsets).
+     */
+    public Point getPlayerAnchor() {
+        PlaymatLayout.Result seat = playmatMode ? playmatSeat : null;
+        if (seat == null) {
+            return null;
+        }
+        Rectangle block = seat.nameStrip.union(seat.life).union(seat.status);
+        return new Point((int) block.getCenterX(), (int) block.getCenterY());
+    }
+
+    /**
+     * Where arrows aimed at a card in this player's graveyard point: the center of the graveyard pile cell, in
+     * this panel's coordinates. Null when not in playmat mode or not laid out yet.
+     */
+    public Point getGraveyardAnchor() {
+        PlaymatLayout.Result seat = playmatMode ? playmatSeat : null;
+        if (seat == null) {
+            return null;
+        }
+        return new Point((int) seat.graveyard.getCenterX(), (int) seat.graveyard.getCenterY());
+    }
+
+    public PlaymatPanel getPlaymatPanel() {
+        return playmatPanel;
+    }
+
+    /**
+     * A player who left keeps the seat, greyed out with a "left" caption (painted over the seat's children).
+     */
+    public void setPlayerLeft(boolean playerLeft) {
+        if (this.playerLeft != playerLeft) {
+            this.playerLeft = playerLeft;
+            repaint();
+        }
+    }
+
+    public boolean isPlayerLeft() {
+        return playerLeft;
+    }
+
+    @Override
+    public void doLayout() {
+        if (playmatMode) {
+            layoutPlaymat();
+        } else {
+            super.doLayout();
+        }
+    }
+
+    private void layoutPlaymat() {
+        Insets insets = getInsets();
+        int width = Math.max(0, getWidth() - insets.left - insets.right);
+        int height = Math.max(0, getHeight() - insets.top - insets.bottom);
+        PlaymatLayout.Result seat = PlaymatLayout.compute(width, height, GUISizeHelper.playerPanelGuiScale)
+                .translated(insets.left, insets.top);
+        playmatSeat = seat;
+
+        for (Component c : getComponents()) {
+            if (c != battlefieldPanel && c != playerPanel && c != playmatPanel) {
+                c.setBounds(0, 0, 0, 0); // the BorderLayout's bottom spacer
+            }
+        }
+        playmatPanel.setBounds(0, 0, getWidth(), getHeight());
+        battlefieldPanel.setBounds(seat.battlefield);
+        playerPanel.setBounds(seat.zones);
+
+        Rectangle[] piles = seat.piles();
+        PlaymatLayout.PileSlots[] slots = new PlaymatLayout.PileSlots[piles.length];
+        Rectangle[] labels = new Rectangle[piles.length];
+        String[] texts = new String[piles.length];
+        Dimension icon = playerPanel.getPlaymatPileIconSize();
+        Dimension count = playerPanel.getPlaymatPileCountSize();
+        for (int i = 0; i < piles.length; i++) {
+            String text = PlaymatPanel.PILE_LABELS[i];
+            slots[i] = PlaymatLayout.pileSlots(piles[i], icon, count, playmatPanel.labelSize(text));
+            if (slots[i].label == null && !text.equals(PlaymatPanel.PILE_SHORT_LABELS[i])) {
+                text = PlaymatPanel.PILE_SHORT_LABELS[i];
+                slots[i] = PlaymatLayout.pileSlots(piles[i], icon, count, playmatPanel.labelSize(text));
+            }
+            labels[i] = slots[i].label;
+            texts[i] = slots[i].label == null ? null : text;
+        }
+        playmatPanel.setPlaymat(seat, labels, texts);
+        playerPanel.setPlaymatCells(seat, slots);
+    }
+
+    @Override
+    public boolean isOptimizedDrawingEnabled() {
+        // the full-seat PlaymatPanel lies under the battlefield and the zone column, and the "left" overlay is
+        // painted over the children: children overlap
+        return false;
+    }
+
+    @Override
+    protected void paintChildren(Graphics g) {
+        super.paintChildren(g);
+        if (playerLeft) {
+            PlaymatPanel.paintLeftOverlay(g, getWidth(), getHeight());
+        }
     }
 
     public mage.client.game.BattlefieldPanel getBattlefieldPanel() {
@@ -532,6 +674,7 @@ public class PlayAreaPanel extends javax.swing.JPanel {
         battlefieldPanel = new mage.client.game.BattlefieldPanel();
         battlefieldPanel.setTopPanelBattlefield(options.topRow);
         battlefieldPanel.setPreferredSize(new Dimension(Short.MAX_VALUE, Short.MAX_VALUE));
+        playmatPanel = new PlaymatPanel();
 
         this.setLayout(new BorderLayout());
         this.add(playerPanel, BorderLayout.WEST);
@@ -569,4 +712,9 @@ public class PlayAreaPanel extends javax.swing.JPanel {
     private mage.client.game.BattlefieldPanel battlefieldPanel;
     //private javax.swing.JScrollPane jScrollPane1;
     private PlayerPanelExt playerPanel;
+    private PlaymatPanel playmatPanel;
+    private PlaymatLayout.Result playmatSeat; // last playmat layout, this panel's coordinates
+    private boolean playmatMode = false;
+    private LayoutManager savedLayout;
+    private boolean playerLeft = false;
 }

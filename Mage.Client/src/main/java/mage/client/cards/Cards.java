@@ -2,7 +2,10 @@
 
  import mage.abilities.icon.CardIconRenderSettings;
  import mage.cards.MageCard;
+ import mage.cards.MageCardLocation;
+ import mage.cards.MageCardSpace;
  import mage.client.dialog.PreferencesDialog;
+ import mage.client.game.board.HandFanLayout;
  import mage.client.plugins.adapters.MageActionCallback;
  import mage.client.plugins.impl.Plugins;
  import mage.client.util.ClientDefaultSettings;
@@ -19,7 +22,12 @@
  import javax.swing.border.Border;
  import javax.swing.border.EmptyBorder;
  import java.awt.*;
+ import java.awt.event.ComponentAdapter;
+ import java.awt.event.ComponentEvent;
+ import java.awt.event.MouseAdapter;
+ import java.awt.event.MouseEvent;
  import java.util.*;
+ import java.util.function.Consumer;
 
  /**
   * GUI: panel for stack and hand zones, component for lookAt and reveal windows (CardInfoWindowDialog)
@@ -44,6 +52,22 @@
      private boolean isVisibleIfEmpty = true;
 
      private Dimension cardDimension;
+
+     /**
+      * Peek-style fan, opt-in for the game's hand dock only (see {@link #enablePeekFan}): the cards overlap in one
+      * centered row (no scrolling), only their top part is visible at rest and the hovered card rises fully above its
+      * neighbours. Other screens (stack, dialogs) keep the plain row.
+      */
+     private boolean peekFan = false;
+     private MageCard raisedCard = null; // peek fan: hovered card, drawn raised and in front
+     // peek fan: card under a left-button press (a drag moves it, the fan keeps its x); forgets lost releases
+     private final PeekPressTracker<MageCard> press = new PeekPressTracker<>();
+     private java.util.List<MageCard> fanOrder = new ArrayList<>(); // peek fan: last order, breaks x ties after resets
+     private Consumer<Boolean> raisedListener = null;
+     private javax.swing.Timer raisedCheck = null; // peek fan: lowers the raised card if the mouse left it unnoticed
+     // peek fan: comfortable visible width of a covered card, passed as HandFanLayout's advisory maxOverlap
+     private static final int PEEK_MIN_VISIBLE_STRIP = 16;
+     private static final int PEEK_RAISED_CHECK_MS = 150;
 
      /**
       * Creates new form Cards
@@ -84,6 +108,9 @@
      }
 
      public void cleanUp() {
+         if (raisedCheck != null) {
+             raisedCheck.stop();
+         }
      }
 
      public void changeGUISize() {
@@ -112,7 +139,7 @@
       */
      public void setBackgroundColor(Color color) {
          setBackground(color);
-         cardArea.setOpaque(true);
+         cardArea.setOpaque(!peekFan); // peek fan: raised cards move over other components, so never opaque
          cardArea.setBackground(color);
      }
 
@@ -145,6 +172,15 @@
 
          // remove objects no longer to display
          changed = removeOutdatedCards(cardsView);
+         if (peekFan) {
+             // a played card never gets its mouse exit: drop it from the hover state
+             if (press.get() != null && !cards.containsValue(press.get())) {
+                 press.clear();
+             }
+             if (raisedCard != null && !cards.containsValue(raisedCard)) {
+                 setRaisedCard(null);
+             }
+         }
 
          // Workaround for bug leaving display of objects on the stack (issue #213 https://github.com/magefree/mage/issues/213)
          if (cardsView.isEmpty() && countCards() > 0) {
@@ -271,6 +307,9 @@
          cards.put(card.getId(), mageCard);
          cardArea.add(mageCard);
          definePosition(mageCard);
+         if (peekFan) {
+             installPeekHover(mageCard);
+         }
      }
 
      private void definePosition(MageCard newCard) {
@@ -357,6 +396,11 @@
      }
 
      private void layoutCards() {
+         if (peekFan) {
+             layoutPeekFan();
+             return;
+         }
+
          // get all the card panels
          java.util.List<MageCard> cardsToLayout = new ArrayList<>();
          for (Component component : cardArea.getComponents()) {
@@ -381,6 +425,252 @@
 
      public void setZone(Zone zone) {
          this.zone = zone;
+     }
+
+     /**
+      * Turns on the peek-style fan (hand dock only, call it before loading cards): overlapping centered row inside the
+      * component's width, card tops visible at rest ({@link #getPeekVisibleHeight}), hovered card raised fully into the
+      * headroom above them ({@link #getPeekHeadroom}). The component must be {@link #getPeekHeight} tall (for the
+      * current card height); its lower part may be clipped by the parent (the hidden part of the cards). Clicks and
+      * drags still go to MageActionCallback.
+      */
+     public void enablePeekFan() {
+         if (peekFan) {
+             return;
+         }
+         peekFan = true;
+         cardArea.setOpaque(false);
+         cardArea.addComponentListener(new ComponentAdapter() {
+             @Override
+             public void componentResized(ComponentEvent e) {
+                 layoutCards();
+             }
+         });
+         raisedCheck = new javax.swing.Timer(PEEK_RAISED_CHECK_MS, e -> lowerIfMouseLeft());
+         for (MageCard mageCard : cards.values()) {
+             installPeekHover(mageCard);
+         }
+         layoutCards();
+     }
+
+     /**
+      * Peek fan: called with true when a card gets raised (hovered), false when no card is raised any more.
+      */
+     public void setRaisedListener(Consumer<Boolean> raisedListener) {
+         this.raisedListener = raisedListener;
+     }
+
+     /**
+      * Peek fan: height reserved for the hand, the top margin plus the visible part of the cards.
+      */
+     public static int getPeekVisibleHeight(int cardHeight) {
+         return MageActionCallback.getHandOrStackMargins(Zone.HAND).getTop() + HandFanLayout.peekVisibleHeight(cardHeight);
+     }
+
+     /**
+      * Peek fan: room above the visible part for a raised card (how far a hovered card rises).
+      */
+     public static int getPeekHeadroom(int cardHeight) {
+         return HandFanLayout.raiseOffset(cardHeight);
+     }
+
+     /**
+      * Peek fan: full component height (headroom + top margin + whole card).
+      */
+     public static int getPeekHeight(int cardHeight) {
+         return getPeekHeadroom(cardHeight) + MageActionCallback.getHandOrStackMargins(Zone.HAND).getTop() + cardHeight;
+     }
+
+     private void installPeekHover(MageCard card) {
+         MouseAdapter hover = new MouseAdapter() {
+             @Override
+             public void mouseEntered(MouseEvent e) {
+                 press.onMouseEvent(e); // no button down: a lost release, forget the press
+                 setRaisedCard(card);
+             }
+
+             @Override
+             public void mouseExited(MouseEvent e) {
+                 press.onMouseEvent(e);
+                 // moving onto a child of the card (icon, transform button) is not leaving it: the check timer
+                 // lowers it once the mouse is really gone
+                 if (raisedCard == card && press.get() == null && !isOverCard(card, e)) {
+                     setRaisedCard(null);
+                 }
+             }
+
+             @Override
+             public void mouseMoved(MouseEvent e) {
+                 press.onMouseEvent(e);
+                 // not sticky: moving up into the strip that only covers the prompt bar because the card rose
+                 // lowers it, so the prompt bar (Done/Cancel) is in front again. The event comes from the drawn
+                 // card panel (MageLayer forwards its listeners to it; the layer itself is a larger square), so
+                 // e.getY() is measured from the visible card's top.
+                 if (raisedCard == card && press.get() == null
+                         && HandFanLayout.shouldLowerRaised(e.getY(), getPeekHeadroom(getCardDimension().height))) {
+                     setRaisedCard(null);
+                 }
+             }
+
+             @Override
+             public void mousePressed(MouseEvent e) {
+                 press.onPressed(card, e);
+             }
+
+             @Override
+             public void mouseDragged(MouseEvent e) {
+                 // MageActionCallback moved the card (drag to reorder) and laid out a plain row: fan the others again
+                 layoutPeekFan();
+             }
+
+             @Override
+             public void mouseReleased(MouseEvent e) {
+                 // after a drag MageActionCallback lays out a plain row: back to the fan, in the new order
+                 press.onReleased();
+                 layoutPeekFan();
+                 if (raisedCard == card && !isOverCard(card, e)) {
+                     setRaisedCard(null);
+                 }
+             }
+         };
+         // listeners run after the card's own one (MageActionCallback), which was added when the card was created
+         card.addMouseListener(hover);
+         card.addMouseMotionListener(hover);
+     }
+
+     private static boolean isOverCard(MageCard card, MouseEvent e) {
+         if (e.getComponent() == null) {
+             return false;
+         }
+         Point p = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), card);
+         return card.contains(p.x, p.y);
+     }
+
+     private void setRaisedCard(MageCard card) {
+         if (raisedCard == card) {
+             return;
+         }
+         boolean wasRaised = raisedCard != null;
+         raisedCard = card;
+         layoutPeekFan();
+         if (raisedCheck != null) {
+             if (card != null && !GraphicsEnvironment.isHeadless()) {
+                 raisedCheck.restart();
+             } else {
+                 raisedCheck.stop();
+             }
+         }
+         if (wasRaised != (card != null) && raisedListener != null) {
+             raisedListener.accept(card != null);
+         }
+     }
+
+     private void lowerIfMouseLeft() {
+         if (raisedCard == null) {
+             raisedCheck.stop();
+             return;
+         }
+         Window window = SwingUtilities.getWindowAncestor(raisedCard);
+         if (window == null || !window.isActive()) {
+             // Alt-Tab, focus loss or a modal dialog: a pending release may never come, so forget it and lower
+             press.clear();
+             setRaisedCard(null);
+             return;
+         }
+         if (press.get() != null) {
+             return; // press or drag in progress: the release decides
+         }
+         PointerInfo pointer = MouseInfo.getPointerInfo();
+         if (pointer == null || !raisedCard.isShowing()) {
+             setRaisedCard(null);
+             return;
+         }
+         Point p = pointer.getLocation();
+         SwingUtilities.convertPointFromScreen(p, raisedCard);
+         if (!raisedCard.contains(p.x, p.y)) {
+             setRaisedCard(null);
+         }
+     }
+
+     /**
+      * Peek fan layout: x from {@link HandFanLayout#positions} in the current order (x, ties by the last order), y at
+      * rest or raised, z-order right card in front (raised and pressed cards on top). A pressed card keeps its x (it
+      * may be dragged): the others leave the slot nearest to it free, so the drop position matches what is shown.
+      */
+     private void layoutPeekFan() {
+         java.util.List<MageCard> all = new ArrayList<>();
+         for (Component component : cardArea.getComponents()) {
+             if (component instanceof MageCard) {
+                 all.add((MageCard) component);
+             }
+         }
+         final java.util.List<MageCard> lastOrder = fanOrder;
+         all.sort(Comparator.<MageCard>comparingInt(c -> c.getCardLocation().getCardX())
+                 .thenComparingInt(c -> lastOrder.contains(c) ? lastOrder.indexOf(c) : Integer.MAX_VALUE));
+         int n = all.size();
+         MageCard held = press.get() != null && all.contains(press.get()) ? press.get() : null;
+
+         Dimension card = getCardDimension();
+         MageCardSpace margins = MageActionCallback.getHandOrStackMargins(Zone.HAND);
+         int gap = MageActionCallback.getHandOrStackBetweenGapX(Zone.HAND);
+         int slotWidth = card.width + gap; // the gap after the last card falls outside the row
+         int available = Math.max(0, cardArea.getWidth() - margins.getLeft() - margins.getRight());
+         // maxOverlap is advisory: the row always stays inside the dock (no scrolling), so a huge hand overlaps more
+         int[] xs = HandFanLayout.positions(n, slotWidth, available + gap,
+                 Math.max(0, slotWidth - PEEK_MIN_VISIBLE_STRIP));
+
+         MageCard[] ordered = new MageCard[n];
+         int heldSlot = -1;
+         if (held != null) {
+             int heldX = held.getCardLocation().getCardX() - margins.getLeft();
+             heldSlot = 0;
+             for (int i = 1; i < n; i++) {
+                 if (Math.abs(xs[i] - heldX) < Math.abs(xs[heldSlot] - heldX)) {
+                     heldSlot = i;
+                 }
+             }
+             ordered[heldSlot] = held;
+         }
+         int slot = 0;
+         for (MageCard c : all) {
+             if (c == held) {
+                 continue;
+             }
+             if (slot == heldSlot) {
+                 slot++;
+             }
+             ordered[slot++] = c;
+         }
+
+         int headroom = getPeekHeadroom(card.height);
+         for (int i = 0; i < n; i++) {
+             MageCard c = ordered[i];
+             int y = margins.getTop() + (c == raisedCard ? 0 : headroom);
+             int x = c == held ? c.getCardLocation().getCardX() : margins.getLeft() + xs[i];
+             MageCardLocation current = c.getCardLocation();
+             if (current.getCardX() != x || current.getCardY() != y) {
+                 c.setCardLocation(x, y);
+             }
+         }
+
+         // z-order: the right card covers the left one; the raised (hovered) and pressed (dragged) cards on top
+         for (int i = 0; i < n; i++) {
+             setZOrder(ordered[i], n - 1 - i);
+         }
+         if (raisedCard != null && all.contains(raisedCard)) {
+             setZOrder(raisedCard, 0);
+         }
+         if (held != null) {
+             setZOrder(held, 0);
+         }
+         fanOrder = new ArrayList<>(Arrays.asList(ordered));
+         cardArea.repaint();
+     }
+
+     private void setZOrder(MageCard card, int index) {
+         if (cardArea.getComponentZOrder(card) != index) {
+             cardArea.setComponentZOrder(card, index);
+         }
      }
 
      /**

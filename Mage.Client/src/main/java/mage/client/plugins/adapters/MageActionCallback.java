@@ -13,6 +13,7 @@ import mage.client.components.MageComponents;
 import mage.client.components.MageUI;
 import mage.client.dialog.PreferencesDialog;
 import mage.client.game.GamePane;
+import mage.client.game.GamePanel;
 import mage.client.plugins.impl.Plugins;
 import mage.client.util.ClientEventType;
 import mage.client.util.DefaultActionCallback;
@@ -239,6 +240,10 @@ public class MageActionCallback implements ActionCallback {
 
     @Override
     public void mousePressed(MouseEvent e, TransferData data) {
+        if (e.getButton() == MouseEvent.BUTTON2) {
+            // middle button (scroll-wheel click) only opens the card detail on release: no drag, no click
+            return;
+        }
         MageCard cardPanel = data.getComponent().getTopPanelRef();
         cardPanel.requestFocusInWindow();
 
@@ -260,6 +265,12 @@ public class MageActionCallback implements ActionCallback {
 
     @Override
     public void mouseReleased(MouseEvent e, TransferData data) {
+        if (e.getButton() == MouseEvent.BUTTON2) {
+            // middle button (scroll-wheel click): pinned card detail on the game board, never a card click
+            e.consume();
+            toggleCardDetailPin(data);
+            return;
+        }
         MageCard cardPanel = data.getComponent().getTopPanelRef();
         if (e.isPopupTrigger()) {
             hideTooltipPopup();
@@ -293,6 +304,25 @@ public class MageActionCallback implements ActionCallback {
             simulateCardClick(data);
             e.consume();
         }
+    }
+
+    /**
+     * Middle-click on a card of a game: the game board's card detail opens pinned to that card, switches to it, or
+     * closes when it is already pinned to it. Draws the card the same way as hover does.
+     */
+    private void toggleCardDetailPin(TransferData data) {
+        CardView card = data.getCard();
+        if (card == null || card.hideInfo() || data.getGameId() == null) {
+            // same rule as hover (CardPanel.mouseEntered): hidden cards show no detail
+            return;
+        }
+        GamePanel gamePanel = MageFrame.getGame(data.getGameId());
+        if (gamePanel == null) {
+            return;
+        }
+        MageCard cardPanel = data.getComponent().getTopPanelRef();
+        gamePanel.toggleCardDetailPin(cardPanel.getOriginal().getId(),
+                target -> displayCardInfo(cardPanel.getOriginal(), cardPanel.getImage(), target));
     }
 
     private void simulateCardClick(TransferData data) {
@@ -529,7 +559,8 @@ public class MageActionCallback implements ActionCallback {
 
         if (!popupTextWindowOpen
                 || !Objects.equals(cardPanel.getOriginal().getId(), bigCard.getCardId())) {
-            if (bigCard.getWidth() > 0) {
+            // pinned big card (middle-click card detail): hover does not replace the shown card
+            if (bigCard.getWidth() > 0 && !bigCard.isPinned()) {
                 synchronized (MageActionCallback.class) {
                     if (!popupTextWindowOpen || !Objects.equals(cardPanel.getOriginal().getId(), bigCard.getCardId())) {
                         if (!popupTextWindowOpen) {

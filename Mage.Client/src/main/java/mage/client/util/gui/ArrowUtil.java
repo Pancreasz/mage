@@ -63,7 +63,10 @@ public final class ArrowUtil {
                         if (attachmentId.equals(data.getCard().getId())) {
                             Point player = pa.getLocationOnScreen();
                             player.translate(-parentPoint.x, -parentPoint.y);
-                            ArrowBuilder.getBuilder().addArrow(data.getGameId(), (int) me.getX() + 35, (int) me.getY(), (int) player.getX() + 40, (int) player.getY() - 40, Color.magenta, ArrowBuilder.Type.ENCHANT_PLAYERS);
+                            Point anchor = pa.getPlayerAnchor(); // playmat seat: player block; else the old avatar offset
+                            int toX = (int) player.getX() + (anchor != null ? anchor.x : 40);
+                            int toY = (int) player.getY() + (anchor != null ? anchor.y : -40);
+                            ArrowBuilder.getBuilder().addArrow(data.getGameId(), (int) me.getX() + 35, (int) me.getY(), toX, toY, Color.magenta, ArrowBuilder.Type.ENCHANT_PLAYERS);
                         }
                     }
                 }
@@ -101,7 +104,10 @@ public final class ArrowUtil {
             if (p != null) {
                 Point target = p.getLocationOnScreen();
                 target.translate(-parentPoint.x, -parentPoint.y);
-                ArrowBuilder.getBuilder().addArrow(data.getGameId(), (int) me.getX() + 35, (int) me.getY(), (int) target.getX() + 40, (int) target.getY() - 40, Color.red, ArrowBuilder.Type.TARGET);
+                Point anchor = p.getPlayerAnchor(); // playmat seat: player block; else the old avatar offset
+                int toX = (int) target.getX() + (anchor != null ? anchor.x : 40);
+                int toY = (int) target.getY() + (anchor != null ? anchor.y : -40);
+                ArrowBuilder.getBuilder().addArrow(data.getGameId(), (int) me.getX() + 35, (int) me.getY(), toX, toY, Color.red, ArrowBuilder.Type.TARGET);
                 continue;
             }
 
@@ -123,7 +129,10 @@ public final class ArrowUtil {
                             Point target = p.getLocationOnScreen();
                             target.translate(-parentPoint.x, -parentPoint.y);
                             int yOffset = p.isSmallMode() ? (PlayAreaPanel.PANEL_HEIGHT - PlayAreaPanel.PANEL_HEIGHT_SMALL) : 0;
-                            ArrowBuilder.getBuilder().addArrow(data.getGameId(), (int) me.getX() + 35, (int) me.getY(), (int) target.getX() + 15, (int) target.getY() + 145 - yOffset, Color.red, ArrowBuilder.Type.TARGET);
+                            Point anchor = p.getGraveyardAnchor(); // playmat seat: graveyard pile; else the old offsets
+                            int toX = (int) target.getX() + (anchor != null ? anchor.x : 15);
+                            int toY = (int) target.getY() + (anchor != null ? anchor.y : 145 - yOffset);
+                            ArrowBuilder.getBuilder().addArrow(data.getGameId(), (int) me.getX() + 35, (int) me.getY(), toX, toY, Color.red, ArrowBuilder.Type.TARGET);
                         }
                     }
                 }
