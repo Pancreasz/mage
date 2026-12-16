@@ -224,7 +224,7 @@ public class RetroCardRenderer extends CardRenderer {
         } else if (isChoosable) {
             borderColor = new Color(250, 250, 0, 230);
         } else if (cardView.isPlayable()) {
-            borderColor = new Color(153, 102, 204, 200);
+            borderColor = new Color(255, 196, 64, 220); // playable: gold, same as the MageLayer glow
         } else if (cardView.isCanAttack()) {
             borderColor = new Color(255, 50, 50, 230);
         } else if (cardView.isCanBlock()) {

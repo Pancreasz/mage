@@ -205,7 +205,7 @@ public class CardPanelRenderModeImage extends CardPanel {
                 g2.setColor(new Color(250, 250, 0, 230));
                 g2.fillRoundRect(sizes.rectSelection.x + 1, sizes.rectSelection.y + 1, sizes.rectSelection.width - 2, sizes.rectSelection.height - 2, cornerSizeSelection, cornerSizeSelection);
             } else if (key.isPlayable) {
-                g2.setColor(new Color(153, 102, 204, 200));
+                g2.setColor(new Color(255, 196, 64, 220)); // playable: gold, same as the MageLayer glow
                 g2.fillRoundRect(sizes.rectSelection.x, sizes.rectSelection.y, sizes.rectSelection.width, sizes.rectSelection.height, cornerSizeSelection, cornerSizeSelection);
             }
 
