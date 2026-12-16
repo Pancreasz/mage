@@ -325,6 +325,24 @@ public class MageActionCallback implements ActionCallback {
                 target -> displayCardInfo(cardPanel.getOriginal(), cardPanel.getImage(), target));
     }
 
+    /**
+     * Middle-click on a card name in the game log (MageEditorPane): same pinned card detail as a middle-click on a
+     * board card. Must be called in the swing thread.
+     *
+     * @param pinId card detail pin key: the game object id when the log names one, so the board card and its log
+     *              name toggle the same pin
+     * @param card  the card to show
+     * @param image the card image, or null for the text view
+     */
+    public void toggleCardDetailPin(UUID gameId, UUID pinId, CardView card, Image image) {
+        ThreadUtils.ensureRunInGUISwingThread();
+        GamePanel gamePanel = gameId == null ? null : MageFrame.getGame(gameId);
+        if (gamePanel == null || card == null || pinId == null) {
+            return;
+        }
+        gamePanel.toggleCardDetailPin(pinId, target -> displayCardInfo(card, image, target));
+    }
+
     private void simulateCardClick(TransferData data) {
         MageCard cardPanel = data.getComponent().getTopPanelRef();
         cardPanel.requestFocusInWindow();

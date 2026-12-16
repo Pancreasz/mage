@@ -1,5 +1,6 @@
 package mage.client.components;
 
+import mage.cards.action.ActionCallback;
 import mage.cards.action.TransferData;
 import mage.cards.repository.CardInfo;
 import mage.cards.repository.CardRepository;
@@ -8,6 +9,8 @@ import mage.client.cards.BigCard;
 import mage.client.cards.VirtualCardInfo;
 import mage.client.dialog.PreferencesDialog;
 import mage.client.game.GamePanel;
+import mage.client.plugins.adapters.MageActionCallback;
+import mage.client.plugins.impl.Plugins;
 import mage.game.command.Dungeon;
 import mage.game.command.Plane;
 import mage.util.CardUtil;
@@ -15,6 +18,7 @@ import mage.util.GameLog;
 import mage.view.CardView;
 import mage.view.DungeonView;
 import mage.view.PlaneView;
+import org.mage.plugins.card.images.ImageCache;
 
 import javax.swing.*;
 import javax.swing.event.HyperlinkEvent;
@@ -26,6 +30,7 @@ import javax.swing.text.html.HTMLEditorKit;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
@@ -137,7 +142,91 @@ public class MageEditorPane extends JEditorPane {
                 cardInfo.onMouseExited();
                 setCursorToDefault();
             }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (e.getButton() == MouseEvent.BUTTON2) {
+                    // middle button (scroll-wheel click) on a card name: pinned card detail on the game board,
+                    // same as a middle-click on a board card - works with card popups disabled too
+                    e.consume();
+                    pinLinkedCard(e.getPoint());
+                }
+            }
         });
+    }
+
+    /**
+     * Middle-click on a card link: shows the card pinned in the game board's card detail (MageActionCallback).
+     */
+    private void pinLinkedCard(Point point) {
+        if (gameId == null) {
+            return;
+        }
+        Element link = findLinkAt(point);
+        if (link == null) {
+            return;
+        }
+        AttributeSet anchor = (AttributeSet) link.getAttributes().getAttribute(HTML.Tag.A);
+        Object href = anchor == null ? null : anchor.getAttribute(HTML.Attribute.HREF);
+        if (href == null) {
+            return;
+        }
+        Map<String, String> extraData = getExtraData(link);
+        UUID needGameId = this.gameId;
+        // card search and image loading can be slow (database, disk): outside the swing thread
+        MageUI.threadPoolPopups.submit(() -> {
+            CardView card = findLinkedCard(href.toString(), extraData);
+            if (card == null) {
+                return;
+            }
+            Image image = ImageCache.getCardImageOriginal(card).getImage();
+            UUID pinId = findLinkedObjectId(extraData);
+            if (pinId == null) {
+                // no game object: the same card name toggles the same pin
+                pinId = UUID.nameUUIDFromBytes(("log card: " + card.getName()).getBytes(StandardCharsets.UTF_8));
+            }
+            UUID needPinId = pinId;
+            SwingUtilities.invokeLater(() -> {
+                ActionCallback callback = Plugins.instance.getActionCallback();
+                if (callback instanceof MageActionCallback) {
+                    ((MageActionCallback) callback).toggleCardDetailPin(needGameId, needPinId, card, image);
+                }
+            });
+        });
+    }
+
+    /**
+     * Link element under the mouse, or null. viewToModel gives the nearest text position even beside the text, so the
+     * character boxes around it are checked against the point.
+     */
+    private Element findLinkAt(Point point) {
+        int pos = viewToModel(point);
+        if (pos < 0) {
+            return null;
+        }
+        for (int i : new int[]{pos, pos - 1}) {
+            if (i < 0 || i >= doc.getLength()) {
+                continue;
+            }
+            Element el = doc.getCharacterElement(i);
+            if (el.getAttributes().getAttribute(HTML.Tag.A) == null) {
+                continue;
+            }
+            try {
+                Rectangle from = modelToView(i);
+                Rectangle to = modelToView(i + 1);
+                if (from == null || to == null) {
+                    continue;
+                }
+                int left = Math.min(from.x, to.x);
+                int right = to.y == from.y ? Math.max(from.x, to.x) : from.x + from.height; // last char of a line
+                if (point.x >= left && point.x <= right && point.y >= from.y && point.y <= from.y + from.height) {
+                    return el;
+                }
+            } catch (BadLocationException ignore) {
+            }
+        }
+        return null;
     }
 
     /**
@@ -172,53 +261,8 @@ public class MageEditorPane extends JEditorPane {
      * Card popup for hyperlink events, must be called outside the swing thread (can search cards in the database)
      */
     private void showCardPopup(HyperlinkEvent e, Map<String, String> extraData) {
-        // try object first
-        CardView needCard = null;
-        GamePanel gamePanel = MageFrame.getGame(this.gameId);
-        if (gamePanel != null) {
-            try {
-                UUID needObjectId = UUID.fromString(extraData.getOrDefault("object_id", ""));
-                needCard = gamePanel.getLastGameData().findCard(needObjectId);
-            } catch (IllegalArgumentException ignore) {
-            }
-        }
-
-        String cardName = e.getDescription().substring(1);
-        String alternativeName = CardUtil.urlDecode(extraData.getOrDefault("alternative_name", ""));
-        if (!alternativeName.isEmpty()) {
-            cardName = alternativeName;
-        }
-
         if (e.getEventType() == HyperlinkEvent.EventType.ENTERED) {
-            // show real object by priority (workable card hints and actual info)
-            CardView cardView = needCard;
-
-            // if no game object found then show default card/object
-            if (cardView == null) {
-                CardInfo card = CardRepository.instance.findCards(cardName).stream().findFirst().orElse(null);
-                if (card != null) {
-                    cardView = new CardView(card.createMockCard());
-                }
-            }
-
-            // plane
-            if (cardView == null) {
-                Plane plane = Plane.createPlaneByFullName(cardName);
-                if (plane != null) {
-                    cardView = new CardView(new PlaneView(plane, null));
-                }
-            }
-
-            // dungeon
-            if (cardView == null) {
-                Dungeon dungeon = Dungeon.createDungeon(cardName, false);
-                if (dungeon != null) {
-                    cardView = new CardView(new DungeonView(dungeon));
-                }
-            }
-
-            // TODO: add other objects like dungeon, emblem, commander
-
+            CardView cardView = findLinkedCard(e.getDescription(), extraData);
             if (cardView != null) {
                 cardInfo.init(cardView, this.bigCard, this.gameId);
                 cardInfo.setTooltipDelay(CHAT_TOOLTIP_DELAY_MS);
@@ -241,6 +285,66 @@ public class MageEditorPane extends JEditorPane {
                 cardInfo.onMouseExited();
             });
         }
+    }
+
+    /**
+     * Game object id of a link (extra data "object_id"), or null
+     */
+    private static UUID findLinkedObjectId(Map<String, String> extraData) {
+        try {
+            return UUID.fromString(extraData.getOrDefault("object_id", ""));
+        } catch (IllegalArgumentException ignore) {
+            return null;
+        }
+    }
+
+    /**
+     * Card of a link: the real game object by priority (workable card hints and actual info), else the default
+     * card/object by name. Must be called outside the swing thread (can search cards in the database).
+     *
+     * @param href link target: "#" + card name
+     */
+    private CardView findLinkedCard(String href, Map<String, String> extraData) {
+        // try object first
+        CardView cardView = null;
+        GamePanel gamePanel = MageFrame.getGame(this.gameId);
+        UUID needObjectId = findLinkedObjectId(extraData);
+        if (gamePanel != null && needObjectId != null) {
+            cardView = gamePanel.getLastGameData().findCard(needObjectId);
+        }
+
+        String cardName = href.substring(1);
+        String alternativeName = CardUtil.urlDecode(extraData.getOrDefault("alternative_name", ""));
+        if (!alternativeName.isEmpty()) {
+            cardName = alternativeName;
+        }
+
+        // if no game object found then show default card/object
+        if (cardView == null) {
+            CardInfo card = CardRepository.instance.findCards(cardName).stream().findFirst().orElse(null);
+            if (card != null) {
+                cardView = new CardView(card.createMockCard());
+            }
+        }
+
+        // plane
+        if (cardView == null) {
+            Plane plane = Plane.createPlaneByFullName(cardName);
+            if (plane != null) {
+                cardView = new CardView(new PlaneView(plane, null));
+            }
+        }
+
+        // dungeon
+        if (cardView == null) {
+            Dungeon dungeon = Dungeon.createDungeon(cardName, false);
+            if (dungeon != null) {
+                cardView = new CardView(new DungeonView(dungeon));
+            }
+        }
+
+        // TODO: add other objects like dungeon, emblem, commander
+        return cardView;
     }
 
     private void setCursorToDefault() {

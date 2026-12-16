@@ -74,4 +74,63 @@ public class CardDetailLayoutTest {
             Assert.assertTrue("seats " + seats + " " + r + " below the seats area", r.y + r.height <= Math.max(MARGIN, seats - MARGIN));
         }
     }
+
+    private static final Insets CHROME = new Insets(1 + 20, 1, 1, 1); // border + drag handle on top
+    private static final Rectangle AREA = new Rectangle(10, 10, 1900, 780);
+
+    private static void assertPlacedCardFits(String tag, Rectangle r) {
+        int innerW = r.width - CHROME.left - CHROME.right;
+        int innerH = r.height - CHROME.top - CHROME.bottom;
+        Assert.assertTrue(tag + " card height " + innerW * COEF + " > inner " + innerH, Math.ceil(innerW * COEF) <= innerH);
+        Assert.assertTrue(tag + " not card shaped " + r, innerH - innerW * COEF < 2);
+    }
+
+    @Test
+    public void test_PlaceKeepsRequestedSpotAndCardShape() {
+        Rectangle r = CardDetailLayout.place(300, 100, 302, AREA, CHROME, COEF, 120);
+        Assert.assertEquals(300, r.x);
+        Assert.assertEquals(100, r.y);
+        Assert.assertEquals(302, r.width);
+        assertPlacedCardFits("requested", r);
+    }
+
+    @Test
+    public void test_PlaceKeepsOverlayInsideTheArea() {
+        Rectangle r = CardDetailLayout.place(5000, 5000, 302, AREA, CHROME, COEF, 120);
+        Assert.assertTrue("inside " + r, AREA.contains(r));
+        Assert.assertEquals("right edge", AREA.x + AREA.width, r.x + r.width);
+        Assert.assertEquals("bottom edge", AREA.y + AREA.height, r.y + r.height);
+
+        r = CardDetailLayout.place(-400, -400, 302, AREA, CHROME, COEF, 120);
+        Assert.assertEquals(AREA.x, r.x);
+        Assert.assertEquals(AREA.y, r.y);
+    }
+
+    @Test
+    public void test_PlaceClampsCardWidth() {
+        Rectangle tiny = CardDetailLayout.place(100, 100, 10, AREA, CHROME, COEF, 120);
+        Assert.assertEquals("min card width", 120 + 2, tiny.width);
+        assertPlacedCardFits("tiny", tiny);
+
+        Rectangle huge = CardDetailLayout.place(100, 100, 5000, AREA, CHROME, COEF, 120);
+        Assert.assertTrue("fits the area height " + huge, huge.height <= AREA.height);
+        Assert.assertTrue("inside " + huge, AREA.contains(huge));
+        assertPlacedCardFits("huge", huge);
+    }
+
+    @Test
+    public void test_PlaceInAreaSmallerThanMinimum() {
+        Rectangle small = new Rectangle(0, 0, 100, 90);
+        Rectangle r = CardDetailLayout.place(0, 0, 400, small, CHROME, COEF, 120);
+        Assert.assertTrue("inside " + r, small.contains(r));
+        Assert.assertTrue(r.width >= 0 && r.height >= 0);
+    }
+
+    @Test
+    public void test_ResizeFollowsTheLargerMove() {
+        Assert.assertEquals(250, CardDetailLayout.resizedCardWidth(200, 50, 10, COEF));
+        Assert.assertEquals(200 + Math.round(143 / COEF), CardDetailLayout.resizedCardWidth(200, 5, 143, COEF));
+        Assert.assertEquals(150, CardDetailLayout.resizedCardWidth(200, -50, 0, COEF));
+        Assert.assertEquals(200, CardDetailLayout.resizedCardWidth(200, 0, 0, COEF));
+    }
 }

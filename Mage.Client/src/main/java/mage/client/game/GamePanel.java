@@ -26,6 +26,9 @@ import mage.client.game.board.LogUnreadCounter;
 import mage.client.game.board.PhaseBadge;
 import mage.client.game.board.PhasePickerAction;
 import mage.client.game.board.PhasePickerPanel;
+import mage.client.game.board.PhaseStripLayout;
+import mage.client.game.board.PriorityButtonLabel;
+import mage.client.game.board.ResizeGrip;
 import mage.client.game.board.RoundButton;
 import mage.client.game.board.TableSeatLayoutManager;
 import mage.client.plugins.adapters.MageActionCallback;
@@ -107,6 +110,11 @@ public final class GamePanel extends javax.swing.JPanel {
     private static final String GEAR_MENU_SOURCE_BUTTON = "gearMenuSourceButton";
     private static final int HAND_DOCK_EXTRA_HEIGHT = 30;
     private static final int STACK_DRAG_HANDLE_HEIGHT = 16;
+    private static final String KEY_CARD_DETAIL_BOUNDS = "gameCardDetailBounds"; // "x,y,width" of a moved/resized card detail
+    private static final int CARD_DETAIL_MIN_CARD_WIDTH = 120;
+    private static final int CARD_DETAIL_GRIP_SIZE = 16;
+    private static final int PHASE_COLUMN_GAP = 8; // between the phase strip and the phase badge
+    private static final int PHASE_STRIP_MIN_BUTTON_SIZE = 14;
 
     private final Map<UUID, PlayAreaPanel> players = new LinkedHashMap<>();
     private final Map<UUID, Boolean> playersWhoLeft = new LinkedHashMap<>();
@@ -181,10 +189,18 @@ public final class GamePanel extends javax.swing.JPanel {
     private JPanel stackPopupFrame;
     private JLabel stackDragHandle;
     private PhaseBadge phaseBadge;
+    // right column (top-right corner): the stock phase strip (jPhases) with the phase badge under it
+    private JPanel phaseColumn;
+    private int phaseStripButtonSize; // current strip button size, 0 = not fitted yet
     private PhasePickerPanel phasePicker;
     private RoundButton btnLog, btnCardDetail, btnGear;
     private final LogUnreadCounter logUnread = new LogUnreadCounter();
     private JPanel logOverlay, cardDetailOverlay;
+    // card detail: move strip on top, card holder (big card + resize grip), user-set spot (null = default spot)
+    private JLabel cardDetailHandle;
+    private JPanel cardDetailCardHolder;
+    private ResizeGrip cardDetailGrip;
+    private Rectangle cardDetailCustom;
     // middle-click card detail: pinned card and how to draw it into bigCard (null when not pinned)
     private final CardDetailPin cardDetailPin = new CardDetailPin();
     private Consumer<BigCard> pinnedCardDraw;
@@ -319,7 +335,19 @@ public final class GamePanel extends javax.swing.JPanel {
                 }
             }
         });
-        gameBoardPane.addCornerComponent(phaseBadge, GameBoardPane.Corner.RIGHT_CENTER);
+        // phase strip (Untap ... Pass, current step shifted, click = phase stop settings) with the badge under it:
+        // one column, so the tall strip never overlaps the badge; the strip shrinks to fit (fitPhaseStrip)
+        phaseColumn = new JPanel();
+        phaseColumn.setOpaque(false);
+        phaseColumn.setLayout(new BoxLayout(phaseColumn, BoxLayout.Y_AXIS));
+        jPhases.setOpaque(false);
+        jPhases.setAlignmentX(Component.CENTER_ALIGNMENT);
+        phaseBadge.setAlignmentX(Component.CENTER_ALIGNMENT);
+        phaseBadge.setMaximumSize(phaseBadge.getPreferredSize());
+        phaseColumn.add(jPhases);
+        phaseColumn.add(Box.createVerticalStrut(PHASE_COLUMN_GAP));
+        phaseColumn.add(phaseBadge);
+        gameBoardPane.addCornerComponent(phaseColumn, GameBoardPane.Corner.TOP_RIGHT);
 
         // game log overlay (right side) + log button with unread counter (bottom-right corner)
         logOverlay = createBoardOverlay(gameChatPanel);
@@ -347,9 +375,12 @@ public final class GamePanel extends javax.swing.JPanel {
             }
         });
 
-        // card detail overlay (left side): the existing big card, showing the last hovered card
-        cardDetailOverlay = createBoardOverlay(bigCardPanel);
+        // card detail overlay (left side): the existing big card, showing the last hovered card. Moved by its top
+        // strip, resized by the bottom-right grip; the user-set spot is saved (KEY_CARD_DETAIL_BOUNDS)
+        cardDetailOverlay = createBoardOverlay(createCardDetailHolder());
+        cardDetailOverlay.add(cardDetailHandle, BorderLayout.NORTH);
         gameBoardPane.addOverlay(cardDetailOverlay);
+        cardDetailCustom = loadCardDetailBounds();
         btnCardDetail = new RoundButton("i", "Card detail (last hovered card)");
         btnCardDetail.addActionListener(e -> toggleCardDetail());
         gameBoardPane.addCornerComponent(btnCardDetail, GameBoardPane.Corner.BOTTOM_LEFT);
@@ -488,6 +519,7 @@ public final class GamePanel extends javax.swing.JPanel {
         if (logOverlay == null || cardDetailOverlay == null) {
             return;
         }
+        fitPhaseStrip();
         gameBoardPane.validate(); // board bounds of the current size
         Rectangle board = gameBoardPane.getBoardBounds();
         int seatsHeight = gameBoardPane.getSeatsAreaHeight();
@@ -495,26 +527,206 @@ public final class GamePanel extends javax.swing.JPanel {
         int height = Math.max(0, seatsHeight - 2 * OVERLAY_MARGIN);
 
         // right: corner column = phase badge + log button
-        int rightColumn = Math.max(phaseBadge.getPreferredSize().width, btnLog.getPreferredSize().width) + OVERLAY_MARGIN;
+        int rightColumn = Math.max(phaseColumn.getPreferredSize().width, btnLog.getPreferredSize().width) + OVERLAY_MARGIN;
         int logWidth = (int) Math.round(board.width * LOG_OVERLAY_WIDTH_SHARE);
         int logX = Math.max(0, board.x + board.width - OVERLAY_MARGIN - rightColumn - logWidth);
         logOverlay.setBounds(logX, y, logWidth, height);
         logOverlay.doLayout();
 
-        // left: corner column = gear + card detail button
-        int leftColumn = Math.max(btnGear.getPreferredSize().width, btnCardDetail.getPreferredSize().width) + OVERLAY_MARGIN;
-        // sizeBigCard() gives the big card the panel width and width * CARD_WIDTH_TO_HEIGHT_COEF height: the
-        // overlay is sized so that card fits exactly (overlay border included)
+        layoutCardDetailOverlay(true);
+    }
+
+    /**
+     * Card detail bounds: the default medium spot (CardDetailLayout.bounds), or the spot the user moved/resized it
+     * to (CardDetailLayout.place, kept inside the seats area). sizeBigCard() gives the big card the panel width and
+     * width * CARD_WIDTH_TO_HEIGHT_COEF height: the overlay is sized so that card fits exactly (border and move
+     * strip included).
+     *
+     * @param redrawPinned redraw a pinned card when its size changed (false while dragging: redrawn on release)
+     */
+    private void layoutCardDetailOverlay(boolean redrawPinned) {
+        if (cardDetailOverlay == null) {
+            return;
+        }
+        Rectangle board = gameBoardPane.getBoardBounds();
+        int seatsHeight = gameBoardPane.getSeatsAreaHeight();
+        Insets chrome = getCardDetailChrome();
+        Rectangle bounds;
+        if (cardDetailCustom == null) {
+            // left: corner column = gear + card detail button
+            int leftColumn = Math.max(btnGear.getPreferredSize().width, btnCardDetail.getPreferredSize().width) + OVERLAY_MARGIN;
+            bounds = CardDetailLayout.bounds(board, seatsHeight, leftColumn, OVERLAY_MARGIN, chrome,
+                    GUISizeHelper.CARD_WIDTH_TO_HEIGHT_COEF);
+        } else {
+            Rectangle area = new Rectangle(board.x + OVERLAY_MARGIN, OVERLAY_MARGIN,
+                    Math.max(0, board.width - 2 * OVERLAY_MARGIN), Math.max(0, seatsHeight - 2 * OVERLAY_MARGIN));
+            bounds = CardDetailLayout.place(cardDetailCustom.x, cardDetailCustom.y, cardDetailCustom.width, area, chrome,
+                    GUISizeHelper.CARD_WIDTH_TO_HEIGHT_COEF, CARD_DETAIL_MIN_CARD_WIDTH);
+        }
         Dimension oldBigCardSize = bigCard.getSize();
-        cardDetailOverlay.setBounds(CardDetailLayout.bounds(board, seatsHeight, leftColumn, OVERLAY_MARGIN,
-                cardDetailOverlay.getInsets(), GUISizeHelper.CARD_WIDTH_TO_HEIGHT_COEF));
+        cardDetailOverlay.setBounds(bounds);
         cardDetailOverlay.doLayout();
+        cardDetailCardHolder.doLayout();
         sizeBigCard();
         bigCardPanel.doLayout();
-        if (bigCard.isPinned() && !bigCard.getSize().equals(oldBigCardSize)) {
-            // no hover redraws a pinned card: redraw it at the new size
-            drawPinnedCard();
+        if (!bigCard.getSize().equals(oldBigCardSize)) {
+            if (!bigCard.isPinned()) {
+                bigCard.resetCardId(); // the next hover redraws the card at the new size
+            } else if (redrawPinned) {
+                drawPinnedCard(); // no hover redraws a pinned card: redraw it at the new size
+            }
         }
+    }
+
+    /**
+     * Space around the card in the card detail overlay: border, plus the move strip on top
+     */
+    private Insets getCardDetailChrome() {
+        Insets border = cardDetailOverlay.getInsets();
+        return new Insets(border.top + cardDetailHandle.getPreferredSize().height, border.left, border.bottom, border.right);
+    }
+
+    /**
+     * Card detail content: the big card with the resize grip over its bottom-right corner. Also creates the move
+     * strip (added on top of the overlay by the caller) and the mouse handling of both.
+     */
+    private JPanel createCardDetailHolder() {
+        cardDetailHandle = new JLabel("\u2022 \u2022 \u2022   Card   \u2022 \u2022 \u2022", SwingConstants.CENTER);
+        Color handleText = UIManager.getColor("Label.disabledForeground");
+        cardDetailHandle.setForeground(handleText != null ? handleText : UIManager.getColor("Label.foreground"));
+        cardDetailHandle.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, UIManager.getColor("Component.borderColor")));
+        cardDetailHandle.setToolTipText("Drag to move the card detail");
+        cardDetailHandle.setFocusable(false);
+        cardDetailHandle.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+
+        cardDetailGrip = new ResizeGrip();
+        cardDetailCardHolder = new JPanel(null) {
+            @Override
+            public boolean isOptimizedDrawingEnabled() {
+                return false; // the grip overlaps the big card
+            }
+
+            @Override
+            public void doLayout() {
+                bigCardPanel.setBounds(0, 0, getWidth(), getHeight());
+                int grip = GUISizeHelper.guiSizeScale(CARD_DETAIL_GRIP_SIZE, GUISizeHelper.dialogGuiScale);
+                cardDetailGrip.setBounds(getWidth() - grip, getHeight() - grip, grip, grip);
+            }
+        };
+        cardDetailCardHolder.setOpaque(false);
+        cardDetailCardHolder.add(cardDetailGrip); // first child = painted on top
+        cardDetailCardHolder.add(bigCardPanel);
+
+        // move: drag the top strip
+        MouseAdapter move = new MouseAdapter() {
+            private Point pressOnPane; // pane coordinates: stable while the strip itself moves
+            private Point startLocation;
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) {
+                    pressOnPane = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), gameBoardPane);
+                    startLocation = cardDetailOverlay.getLocation();
+                }
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (pressOnPane == null) {
+                    return;
+                }
+                Point now = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), gameBoardPane);
+                cardDetailCustom = new Rectangle(startLocation.x + now.x - pressOnPane.x,
+                        startLocation.y + now.y - pressOnPane.y, cardDetailOverlay.getWidth(), 0);
+                layoutCardDetailOverlay(false);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (pressOnPane != null) {
+                    pressOnPane = null;
+                    finishCardDetailChange();
+                }
+            }
+        };
+        cardDetailHandle.addMouseListener(move);
+        cardDetailHandle.addMouseMotionListener(move);
+
+        // resize: drag the bottom-right grip, the card keeps its shape
+        MouseAdapter resize = new MouseAdapter() {
+            private Point pressOnPane;
+            private int startCardWidth;
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) {
+                    pressOnPane = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), gameBoardPane);
+                    startCardWidth = cardDetailCardHolder.getWidth();
+                }
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (pressOnPane == null) {
+                    return;
+                }
+                Point now = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), gameBoardPane);
+                int cardWidth = CardDetailLayout.resizedCardWidth(startCardWidth, now.x - pressOnPane.x,
+                        now.y - pressOnPane.y, GUISizeHelper.CARD_WIDTH_TO_HEIGHT_COEF);
+                Insets chrome = getCardDetailChrome();
+                cardDetailCustom = new Rectangle(cardDetailOverlay.getX(), cardDetailOverlay.getY(),
+                        cardWidth + chrome.left + chrome.right, 0);
+                layoutCardDetailOverlay(false);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (pressOnPane != null) {
+                    pressOnPane = null;
+                    finishCardDetailChange();
+                }
+            }
+        };
+        cardDetailGrip.addMouseListener(resize);
+        cardDetailGrip.addMouseMotionListener(resize);
+        return cardDetailCardHolder;
+    }
+
+    /**
+     * End of a move/resize: saves the spot and redraws the card at its new size
+     */
+    private void finishCardDetailChange() {
+        cardDetailCustom = cardDetailOverlay.getBounds();
+        saveCardDetailBounds();
+        if (bigCard.isPinned()) {
+            drawPinnedCard();
+        } else {
+            bigCard.resetCardId(); // the next hover redraws the card at the new size
+        }
+    }
+
+    private void resetCardDetailBounds() {
+        cardDetailCustom = null;
+        saveCardDetailBounds();
+        layoutCardDetailOverlay(true);
+    }
+
+    private static Rectangle loadCardDetailBounds() {
+        String[] parts = PreferencesDialog.getCachedValue(KEY_CARD_DETAIL_BOUNDS, "").split(",");
+        if (parts.length != 3) {
+            return null;
+        }
+        try {
+            return new Rectangle(Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim()),
+                    Integer.parseInt(parts[2].trim()), 0);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private void saveCardDetailBounds() {
+        PreferencesDialog.saveValue(KEY_CARD_DETAIL_BOUNDS, cardDetailCustom == null ? ""
+                : cardDetailCustom.x + "," + cardDetailCustom.y + "," + cardDetailCustom.width);
     }
 
     private void toggleLog() {
@@ -608,6 +820,11 @@ public final class GamePanel extends javax.swing.JPanel {
         addGearMenuItem(menu, "Next play", btnNextPlay, btnNextPlay::doClick);
         addGearMenuItem(menu, "Skip forward", btnSkipForward, btnSkipForward::doClick);
         addGearMenuItem(menu, "Stop replay", btnStopReplay, btnStopReplay::doClick);
+        // always shown (no source button)
+        JMenuItem resetCardDetail = new JMenuItem("Reset card detail position");
+        resetCardDetail.setFocusable(false);
+        resetCardDetail.addActionListener(e -> resetCardDetailBounds());
+        menu.add(resetCardDetail);
         return menu;
     }
 
@@ -624,6 +841,12 @@ public final class GamePanel extends javax.swing.JPanel {
         for (Component c : gearMenu.getComponents()) {
             if (c instanceof JMenuItem) {
                 JButton source = (JButton) ((JMenuItem) c).getClientProperty(GEAR_MENU_SOURCE_BUTTON);
+                if (source == null) {
+                    // item without a source button (reset card detail position): always shown
+                    c.setVisible(true);
+                    any = true;
+                    continue;
+                }
                 // replay buttons are never hidden themselves: replay mode is pnlReplay's visibility
                 // (replayGame shows it, showGame / watchGame hide it)
                 boolean replayControl = source == btnPlay || source == btnPreviousPlay || source == btnNextPlay
@@ -824,6 +1047,8 @@ public final class GamePanel extends javax.swing.JPanel {
         int handleHeight = GUISizeHelper.guiSizeScale(STACK_DRAG_HANDLE_HEIGHT, GUISizeHelper.dialogGuiScale);
         stackDragHandle.setFont(GUISizeHelper.gameFeedbackPanelFont.deriveFont(Font.BOLD, Math.max(9f, 0.75f * GUISizeHelper.gameFeedbackPanelFont.getSize())));
         stackDragHandle.setPreferredSize(new Dimension(0, handleHeight));
+        cardDetailHandle.setFont(stackDragHandle.getFont());
+        cardDetailHandle.setPreferredSize(new Dimension(0, handleHeight));
         stackPopupFrame.setPreferredSize(new Dimension(Short.MAX_VALUE, cardRowHeight + handleHeight));
 
         // game logs and chat
@@ -877,10 +1102,46 @@ public final class GamePanel extends javax.swing.JPanel {
             reloadThemeRelatedGraphic();
         }
 
+        // phase strip: the sizes above are the full GUI size, fit it to the current board again
+        phaseStripButtonSize = 0;
+        fitPhaseStrip();
+
         // new prompt bar / hand heights: an open overlay must not end up over them
         if (isAnyBoardOverlayVisible()) {
             layoutBoardOverlays();
         }
+    }
+
+    /**
+     * Phase strip buttons: the GUI size, shrunk when the strip, the badge under it and the log button
+     * (bottom-right corner) would not fit the seats-area height.
+     */
+    private void fitPhaseStrip() {
+        if (phaseColumn == null || btnLog == null || gameBoardPane == null) {
+            return;
+        }
+        int vGap = GUISizeHelper.guiSizeScale(PHASE_BUTTONS_SPACE_V, GUISizeHelper.dialogGuiScale);
+        int available = gameBoardPane.getSeatsAreaHeight() - 3 * OVERLAY_MARGIN - PHASE_COLUMN_GAP
+                - phaseBadge.getPreferredSize().height - btnLog.getPreferredSize().height;
+        int size = PhaseStripLayout.buttonSize(GUISizeHelper.gamePhaseButtonSize, vGap, phaseButtons.size(), available,
+                PHASE_STRIP_MIN_BUTTON_SIZE);
+        phaseBadge.setMaximumSize(phaseBadge.getPreferredSize()); // the column must not stretch the badge
+        if (size == phaseStripButtonSize) {
+            return;
+        }
+        phaseStripButtonSize = size;
+        phaseButtons.forEach((phaseName, phaseButton) -> {
+            Image buttonImage = ImageManagerImpl.instance.getPhaseImage(phaseName, size);
+            Rectangle buttonRect = new Rectangle(buttonImage.getWidth(null), buttonImage.getHeight(null));
+            phaseButton.update(phaseButton.getText(), buttonImage, buttonImage, buttonImage, buttonImage, buttonRect);
+            phaseButton.setPreferredSize(new Dimension(size, size));
+        });
+        int fullPhaseWidth = Math.round(1.5f * size);
+        jPhases.setPreferredSize(new Dimension(fullPhaseWidth, phaseButtons.size() * (size + vGap)));
+        jPhases.setMaximumSize(new Dimension(fullPhaseWidth, Short.MAX_VALUE));
+        jPhases.revalidate();
+        gameBoardPane.revalidate();
+        gameBoardPane.repaint();
     }
 
     private int getPromptBarHeight() {
@@ -2405,7 +2666,9 @@ public final class GamePanel extends javax.swing.JPanel {
             priorityPlayerText = " / priority " + gameView.getPriorityPlayerName();
         }
         String additionalMessage = activePlayerText + " / " + gameView.getStep().toString() + priorityPlayerText;
-        this.feedbackPanel.prepareFeedback(FeedbackMode.SELECT, message, additionalMessage, gameView.getSpecial(), panelOptions, true, gameView.getPhase());
+        String selectButtonText = PriorityButtonLabel.of(message, gameView.getStack().size(), gameView.getStep());
+        this.feedbackPanel.prepareFeedback(FeedbackMode.SELECT, message, additionalMessage, gameView.getSpecial(), panelOptions, true, gameView.getPhase(),
+                selectButtonText);
     }
 
     public void playMana(int messageId, GameView gameView, Map<String, Serializable> options, String message) {
@@ -3224,7 +3487,8 @@ public final class GamePanel extends javax.swing.JPanel {
             return; // watching or replay: the badge is a read-only display, no skips
         }
         Dimension size = phasePicker.getPreferredSize();
-        Rectangle badge = phaseBadge.getBounds();
+        // badge bounds in the picker's coordinates (the badge sits inside the right phase column)
+        Rectangle badge = SwingUtilities.convertRectangle(phaseBadge.getParent(), phaseBadge.getBounds(), phasePicker.getParent());
         int x = Math.max(0, badge.x - size.width - 8);
         int y = Math.max(0, badge.y + badge.height / 2 - size.height / 2);
         phasePicker.setBounds(x, y, size.width, size.height);

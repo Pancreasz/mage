@@ -5,6 +5,7 @@ import mage.client.SessionHandler;
 import mage.client.cards.BigCard;
 import mage.client.chat.ChatPanelBasic;
 import mage.client.dialog.MageDialog;
+import mage.client.game.board.PriorityButtonLabel;
 import mage.client.util.audio.AudioManager;
 import mage.client.util.gui.ArrowBuilder;
 import mage.constants.PlayerAction;
@@ -73,6 +74,15 @@ public class FeedbackPanel extends javax.swing.JPanel {
 
     public void prepareFeedback(FeedbackMode mode, String basicMessage, String additionalMessage, boolean special, Map<String, Serializable> options,
                                 boolean gameNeedUserFeedback, TurnPhase gameTurnPhase) {
+        prepareFeedback(mode, basicMessage, additionalMessage, special, options, gameNeedUserFeedback, gameTurnPhase,
+                PriorityButtonLabel.DONE);
+    }
+
+    /**
+     * @param selectButtonText right button text in SELECT mode (PriorityButtonLabel): "Done", "Resolve", "End ..."
+     */
+    public void prepareFeedback(FeedbackMode mode, String basicMessage, String additionalMessage, boolean special, Map<String, Serializable> options,
+                                boolean gameNeedUserFeedback, TurnPhase gameTurnPhase, String selectButtonText) {
         synchronized (this) {
             this.lastOptions = options;
             this.mode = mode;
@@ -118,7 +128,7 @@ public class FeedbackPanel extends javax.swing.JPanel {
                 this.helper.setUndoEnabled(false);
                 break;
             case SELECT:
-                setButtonState("", "Done", mode);
+                setButtonState("", selectButtonText, mode);
                 break;
             case END:
                 setButtonState("", "Close game", mode);
@@ -303,7 +313,9 @@ public class FeedbackPanel extends javax.swing.JPanel {
     public void pressOKYesOrDone() {
         if (btnLeft.getText().equals("OK") || btnLeft.getText().equals("Yes")) {
             btnLeft.doClick();
-        } else if (btnRight.getText().equals("OK") || btnRight.getText().equals("Yes") || btnRight.getText().equals("Done")) {
+        } else if (btnRight.getText().equals("OK") || btnRight.getText().equals("Yes")
+                || (this.mode == FeedbackMode.SELECT && btnRight.isVisible())) {
+            // select mode: "Done", "Resolve" or "End ..." (PriorityButtonLabel)
             btnRight.doClick();
         }
     }
