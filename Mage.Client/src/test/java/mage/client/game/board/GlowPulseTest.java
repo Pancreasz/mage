@@ -34,4 +34,21 @@ public class GlowPulseTest {
         Assert.assertTrue("never invisible next to the shape", GlowPulse.layerAlpha(1, spread, 0f) > 0);
         Assert.assertTrue("valid alpha", GlowPulse.layerAlpha(1, spread, 1f) <= 255);
     }
+
+    @Test
+    public void test_SpriteAlphaNeverGoneFullAtPeak() {
+        Assert.assertEquals(1f, GlowPulse.spriteAlpha(1f), EPS);
+        Assert.assertTrue(GlowPulse.spriteAlpha(0f) > 0f);
+        Assert.assertTrue(GlowPulse.spriteAlpha(0f) < GlowPulse.spriteAlpha(0.5f));
+        Assert.assertEquals(1f, GlowPulse.spriteAlpha(5f), EPS);
+    }
+
+    @Test
+    public void test_SpriteBoundsCoverTheGlow() {
+        java.awt.Rectangle shape = new java.awt.Rectangle(50, 60, 100, 140);
+        java.awt.Rectangle area = GlowPulse.spriteBounds(shape, 6);
+        Assert.assertTrue(area.contains(shape));
+        Assert.assertTrue("glow layers fit", area.x <= shape.x - 6 - 1 && area.y <= shape.y - 6 - 1);
+        Assert.assertTrue(area.x + area.width >= shape.x + shape.width + 6 + 1);
+    }
 }

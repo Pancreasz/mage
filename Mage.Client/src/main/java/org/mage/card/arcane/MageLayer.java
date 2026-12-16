@@ -15,6 +15,7 @@ import mage.client.game.board.GlowPulse;
 import mage.constants.Zone;
 import mage.util.DebugUtil;
 import mage.view.CardView;
+import mage.view.PermanentView;
 import org.apache.log4j.Logger;
 
 import javax.swing.*;
@@ -612,11 +613,15 @@ public class MageLayer extends MageCard {
             GlowPulse.unregister(this);
             return;
         }
-        GlowPulse.register(this, this::repaint);
         Rectangle shape = mainPanel.getBounds();
         int spread = Math.max(4, Math.round(shape.width * PLAYABLE_GLOW_SPREAD_SHARE));
         int arc = Math.max(6, Math.round(shape.width * PLAYABLE_GLOW_ARC_SHARE));
-        GlowPulse.paintGlow(g2d, shape, arc, PLAYABLE_GLOW_COLOR, spread, true, GlowPulse.level());
+        boolean rotated = card instanceof PermanentView && ((PermanentView) card).isTapped();
+        // pulse frames repaint the card and its glow only, not the whole (much bigger) animation space; a tapped
+        // card's glow is rotated, so it repaints the whole layer
+        Rectangle glowArea = GlowPulse.spriteBounds(shape, spread);
+        GlowPulse.register(this, rotated ? this::repaint : () -> repaint(glowArea));
+        GlowPulse.paintGlowSprite(g2d, shape, arc, PLAYABLE_GLOW_COLOR, spread, GlowPulse.level());
     }
 
     @Override

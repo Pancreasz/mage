@@ -2,12 +2,15 @@ package mage.client.game.board;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Shared slow pulse for board glows (playable cards, priority ring). One swing timer repaints every registered
+ * Shared slow pulse for the playable card glow, and the glow drawing (also used by the steady priority ring).
+ * One swing timer repaints every registered
  * component while at least one is registered and showing; it stops on its own when nothing glows.
  * <p>
  * Swing thread only (register/unregister are called from paint code).
@@ -15,11 +18,20 @@ import java.util.WeakHashMap;
 public final class GlowPulse {
 
     public static final long PERIOD_MS = 1600;
-    private static final int FRAME_MS = 80; // ~12 frames per second: smooth enough for a slow pulse
+    private static final int FRAME_MS = 100; // 10 frames per second: smooth enough for a slow pulse
+    private static final int SPRITE_CACHE_SIZE = 48; // glow images by card size (a few sizes in a game)
+    private static final int SPRITE_PAD = 2; // stroke overhang around the outermost glow layer
 
     // component -> how to repaint its glow (weak keys: a removed card or seat never stays registered)
     private static final Map<JComponent, Runnable> TARGETS = new WeakHashMap<>();
     private static Timer timer;
+    // pre-rendered glows (full strength), drawn each frame with the pulse as opacity: no per-frame shape drawing
+    private static final Map<String, BufferedImage> SPRITES = new LinkedHashMap<String, BufferedImage>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, BufferedImage> eldest) {
+            return size() > SPRITE_CACHE_SIZE;
+        }
+    };
 
     private GlowPulse() {
     }
@@ -77,6 +89,52 @@ public final class GlowPulse {
         float strength = 0.25f + 0.45f * level;
         float falloff = 1f - (layer - 1) / (float) Math.max(1, spread);
         return Math.max(0, Math.min(255, Math.round(255 * strength * falloff * falloff)));
+    }
+
+    /**
+     * Opacity of a pre-rendered glow at the given pulse level: never fully gone, full at the peak
+     */
+    public static float spriteAlpha(float level) {
+        return 0.35f + 0.65f * Math.max(0f, Math.min(1f, level));
+    }
+
+    /**
+     * Area a glow sprite covers around a shape: repaint this to animate it
+     */
+    public static Rectangle spriteBounds(Rectangle shape, int spread) {
+        int pad = spread + SPRITE_PAD;
+        return new Rectangle(shape.x - pad, shape.y - pad, shape.width + 2 * pad, shape.height + 2 * pad);
+    }
+
+    /**
+     * Outward glow around a rounded rectangle, from a cached image rendered once per size: each frame is one
+     * image draw at the pulse's opacity
+     */
+    public static void paintGlowSprite(Graphics2D g, Rectangle shape, int arc, Color color, int spread, float level) {
+        if (shape.width <= 0 || shape.height <= 0 || spread <= 0) {
+            return;
+        }
+        String key = shape.width + "x" + shape.height + "/" + arc + "/" + spread + "/" + color.getRGB();
+        BufferedImage sprite = SPRITES.get(key);
+        if (sprite == null) {
+            int pad = spread + SPRITE_PAD;
+            sprite = new BufferedImage(shape.width + 2 * pad, shape.height + 2 * pad, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D sg = sprite.createGraphics();
+            try {
+                paintGlow(sg, new Rectangle(pad, pad, shape.width, shape.height), arc, color, spread, true, 1f);
+            } finally {
+                sg.dispose();
+            }
+            SPRITES.put(key, sprite);
+        }
+        Rectangle at = spriteBounds(shape, spread);
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, spriteAlpha(level)));
+            g2.drawImage(sprite, at.x, at.y, null);
+        } finally {
+            g2.dispose();
+        }
     }
 
     /**
