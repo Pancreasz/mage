@@ -47,6 +47,10 @@ public class PlaymatPanel extends JComponent {
     private static final Color HIGHLIGHT_CHOSEN = new Color(76, 187, 94);
     private static final Color HIGHLIGHT_TARGETABLE = new Color(240, 196, 64);
     private static final Color HIGHLIGHT_LEFT = new Color(214, 78, 78);
+    // priority ring: the player the game waits on, a pulsing glow inside the mat edge (blue: distinct from the
+    // highlight colors above, and shown together with them)
+    static final Color PRIORITY_RING_COLOR = new Color(80, 170, 255);
+    static final int PRIORITY_RING_SPREAD = 9;
 
     private static final Color FALLBACK_PANEL = new Color(0x22, 0x26, 0x2c);
     private static final Color FALLBACK_BORDER = new Color(0x36, 0x3c, 0x46);
@@ -57,6 +61,7 @@ public class PlaymatPanel extends JComponent {
     private Rectangle[] pileLabels = new Rectangle[0];
     private String[] pileLabelTexts = new String[0];
     private Highlight highlight = Highlight.NONE;
+    private boolean priority;
 
     public PlaymatPanel() {
         setOpaque(false);
@@ -140,6 +145,36 @@ public class PlaymatPanel extends JComponent {
 
     public Highlight getHighlight() {
         return highlight;
+    }
+
+    /**
+     * Priority ring on/off: on while this seat's player has priority
+     */
+    public void setPriority(boolean priority) {
+        if (priority != this.priority) {
+            this.priority = priority;
+            if (!priority) {
+                GlowPulse.unregister(this);
+            }
+            repaint();
+        }
+    }
+
+    public boolean isPriority() {
+        return priority;
+    }
+
+    /**
+     * Repaints only the ring's strips along the mat edges: the seat's cards over the mat center are not repainted
+     * on every pulse frame
+     */
+    private void repaintPriorityRing() {
+        Rectangle mat = matBounds(getWidth(), getHeight());
+        int s = PRIORITY_RING_SPREAD + MAT_ARC / 2 + 2; // inner glow + rounded corners + stroke
+        repaint(0, 0, getWidth(), mat.y + s);
+        repaint(0, mat.y + mat.height - s, getWidth(), getHeight() - (mat.y + mat.height - s));
+        repaint(0, 0, mat.x + s, getHeight());
+        repaint(mat.x + mat.width - s, 0, getWidth() - (mat.x + mat.width - s), getHeight());
     }
 
     public Font getLabelFont() {
@@ -226,6 +261,14 @@ public class PlaymatPanel extends JComponent {
                     // top-right: cards are laid out from the left, so this corner stays free the longest
                     g2.drawString(BATTLEFIELD_LABEL, bf.x + bf.width - LABEL_MARGIN - textW, bf.y + LABEL_MARGIN / 2 + fm.getAscent());
                 }
+            }
+
+            // priority ring: inside the mat edge, under the outline
+            if (priority) {
+                GlowPulse.register(this, this::repaintPriorityRing);
+                GlowPulse.paintGlow(g2, mat, MAT_ARC, PRIORITY_RING_COLOR, PRIORITY_RING_SPREAD, false, GlowPulse.level());
+            } else {
+                GlowPulse.unregister(this);
             }
 
             // mat outline: seat highlight (active turn, targets, left) or a quiet border

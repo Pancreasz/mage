@@ -524,6 +524,8 @@ public class PlayAreaPanel extends javax.swing.JPanel {
                 player.hasLeft(),
                 possibleTargets != null && possibleTargets.contains(player.getPlayerId()),
                 chosenTargets != null && chosenTargets.contains(player.getPlayerId())));
+        // priority ring: the player the game waits on
+        this.playmatPanel.setPriority(player.hasPriority() && !player.hasLeft());
         setPlayerLeft(player.hasLeft());
     }
 

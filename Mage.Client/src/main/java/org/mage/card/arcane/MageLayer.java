@@ -11,6 +11,7 @@ import mage.cards.MageCardSpace;
 import mage.client.cards.CardIconsPanel;
 import mage.client.cards.CardIconsPanelFactory;
 import mage.client.dialog.PreferencesDialog;
+import mage.client.game.board.GlowPulse;
 import mage.constants.Zone;
 import mage.util.DebugUtil;
 import mage.view.CardView;
@@ -45,6 +46,11 @@ public class MageLayer extends MageCard {
     JPanel mainLayerDebug = null;
 
     MageCard mainPanel;
+
+    // playable card glow (Master Duel style), see paintPlayableGlow
+    private static final Color PLAYABLE_GLOW_COLOR = new Color(255, 196, 64);
+    private static final float PLAYABLE_GLOW_SPREAD_SHARE = 0.06f;
+    private static final float PLAYABLE_GLOW_ARC_SHARE = 0.10f;
 
     // empty spaces to control real card size in the center
     JPanel spaceLeft;
@@ -578,6 +584,7 @@ public class MageLayer extends MageCard {
         );
 
         if (!settings.isVisible()) {
+            GlowPulse.unregister(this);
             return;
         }
 
@@ -589,7 +596,27 @@ public class MageLayer extends MageCard {
         Graphics2D g2d = (Graphics2D) g;
         settings.doTransforms(g2d);
 
+        paintPlayableGlow(g2d);
+
         super.paint(g);
+    }
+
+    /**
+     * Playable card (the server marks it, same cards as the renderers' playable border): soft pulsing glow around
+     * the card, painted in the outer space behind the card. Drawn after the animation transforms, so it follows a
+     * tapped card's rotation.
+     */
+    private void paintPlayableGlow(Graphics2D g2d) {
+        CardView card = this.getTopPanelRef() == this ? getOriginal() : null;
+        if (card == null || !card.isPlayable()) {
+            GlowPulse.unregister(this);
+            return;
+        }
+        GlowPulse.register(this, this::repaint);
+        Rectangle shape = mainPanel.getBounds();
+        int spread = Math.max(4, Math.round(shape.width * PLAYABLE_GLOW_SPREAD_SHARE));
+        int arc = Math.max(6, Math.round(shape.width * PLAYABLE_GLOW_ARC_SHARE));
+        GlowPulse.paintGlow(g2d, shape, arc, PLAYABLE_GLOW_COLOR, spread, true, GlowPulse.level());
     }
 
     @Override
