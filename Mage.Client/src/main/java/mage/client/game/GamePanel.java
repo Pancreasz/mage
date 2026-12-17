@@ -3282,11 +3282,6 @@ public final class GamePanel extends javax.swing.JPanel {
 
         pnlReplay.setOpaque(false);
 
-        // phases buttons
-        phasesContainer = new JPanel(new FlowLayout(FlowLayout.CENTER));
-        phasesContainer.setOpaque(false);
-        phasesContainer.add(jPhases);
-
         // card hint panel
         bigCardPanel = new javax.swing.JPanel();
         bigCardPanel.setOpaque(false);
@@ -3858,7 +3853,6 @@ public final class GamePanel extends javax.swing.JPanel {
     private HandPanel handContainer;
 
     private JPanel jPhases;
-    private JPanel phasesContainer;
     private javax.swing.JLabel txtHoldPriority;
 
     private boolean imagePanelState;

@@ -1,7 +1,6 @@
 package mage.client.dialog;
 
 import java.awt.*;
-import java.beans.PropertyVetoException;
 import java.util.*;
 import javax.swing.*;
 import javax.swing.event.InternalFrameAdapter;
@@ -18,9 +17,7 @@ import mage.constants.CardType;
 import mage.util.RandomUtil;
 import mage.view.CardView;
 import mage.view.CardsView;
-import mage.view.ExileView;
 import mage.view.SimpleCardsView;
-import org.apache.log4j.Logger;
 import org.mage.plugins.card.utils.impl.ImageManagerImpl;
 
 /**
@@ -30,10 +27,8 @@ import org.mage.plugins.card.utils.impl.ImageManagerImpl;
  */
 public class CardInfoWindowDialog extends MageDialog implements MageDesktopIconifySupport {
 
-    private static final Logger LOGGER = Logger.getLogger(CardInfoWindowDialog.class);
-
     public enum ShowType {
-        REVEAL, REVEAL_TOP_LIBRARY, LOOKED_AT, EXILE, GRAVEYARD, COMPANION, SIDEBOARD, OTHER
+        REVEAL, REVEAL_TOP_LIBRARY, LOOKED_AT, GRAVEYARD, COMPANION, SIDEBOARD, OTHER
     }
 
     private final ShowType showType;
@@ -83,9 +78,6 @@ public class CardInfoWindowDialog extends MageDialog implements MageDesktopIconi
                     }
                 });
                 break;
-            case EXILE:
-                this.setFrameIcon(new ImageIcon(ImageManagerImpl.instance.getExileImage()));
-                break;
             case COMPANION:
                 this.setFrameIcon(new ImageIcon(ImageManagerImpl.instance.getTokenIconImage()));
                 this.setClosable(false);
@@ -112,25 +104,6 @@ public class CardInfoWindowDialog extends MageDialog implements MageDesktopIconi
     private void setGUISize() {
         cards.setCardDimension(GUISizeHelper.otherZonesCardDimension);
         cards.changeGUISize();
-    }
-
-    public void loadCardsAndShow(ExileView exile, BigCard bigCard, UUID gameId) {
-        boolean changed = cards.loadCards(exile, bigCard, gameId, true);
-        String titel = name + " (" + exile.size() + ')';
-        setTitle(titel);
-        this.setTitelBarToolTip(titel);
-        if (!exile.isEmpty()) {
-            show();
-            if (changed) {
-                try {
-                    this.setIcon(false);
-                } catch (PropertyVetoException ex) {
-                    LOGGER.error(null, ex);
-                }
-            }
-        } else {
-            this.hideDialog();
-        }
     }
 
     // TODO: remove oudated code with revertOrder (wait new release and delete if no bug reports for diff windows with cards, 2023-12-14)
@@ -167,13 +140,6 @@ public class CardInfoWindowDialog extends MageDialog implements MageDesktopIconi
 
     @Override
     public void show() {
-        // hide empty exile windows
-        if (showType == ShowType.EXILE) {
-            if (cards == null || cards.getNumberOfCards() == 0) {
-                return;
-            }
-        }
-
         super.show();
 
         // auto-position on first usage

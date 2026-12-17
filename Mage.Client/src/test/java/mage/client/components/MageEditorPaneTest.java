@@ -1,6 +1,10 @@
 package mage.client.components;
 
+import mage.client.MageFrame;
+import mage.client.dialog.PreferencesDialog;
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 
 import javax.swing.*;
@@ -26,6 +30,27 @@ import java.util.List;
 public class MageEditorPaneTest {
 
     private static final String LINK_TEXT = "Grizzly Bears";
+
+    private String savedTooltipsDelay;
+
+    /**
+     * The pane reads the real user setting: with card popups off (delay 0) its link handlers stop early, so the
+     * tests would fail on that machine only. Turn them on for the test and put the user's value back afterwards.
+     */
+    @Before
+    public void enableCardPopups() {
+        savedTooltipsDelay = MageFrame.getPreferences().get(PreferencesDialog.KEY_SHOW_TOOLTIPS_DELAY, null);
+        PreferencesDialog.saveValue(PreferencesDialog.KEY_SHOW_TOOLTIPS_DELAY, "300");
+    }
+
+    @After
+    public void restoreCardPopups() {
+        if (savedTooltipsDelay != null) {
+            PreferencesDialog.saveValue(PreferencesDialog.KEY_SHOW_TOOLTIPS_DELAY, savedTooltipsDelay);
+        } else {
+            MageFrame.getPreferences().remove(PreferencesDialog.KEY_SHOW_TOOLTIPS_DELAY);
+        }
+    }
 
     private static MageEditorPane createPane(List<String> changeThreads) {
         MageEditorPane pane = new MageEditorPane();
