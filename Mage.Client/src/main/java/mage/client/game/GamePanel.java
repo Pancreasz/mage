@@ -120,7 +120,7 @@ public final class GamePanel extends javax.swing.JPanel {
     private final Map<UUID, Boolean> playersWhoLeft = new LinkedHashMap<>();
 
     // non modal frames
-    private final Map<UUID, CardInfoWindowDialog> exiles = new HashMap<>();
+    private ExileWindow exileWindow; // all exile zones in one window, created on first exile
     private final Map<String, CardInfoWindowDialog> revealed = new HashMap<>();
     private final Map<String, CardInfoWindowDialog> lookedAt = new HashMap<>();
     private final Map<String, CardsView> graveyards = new HashMap<>(); // need to sync selection
@@ -821,6 +821,14 @@ public final class GamePanel extends javax.swing.JPanel {
         addGearMenuItem(menu, "Skip forward", btnSkipForward, btnSkipForward::doClick);
         addGearMenuItem(menu, "Stop replay", btnStopReplay, btnStopReplay::doClick);
         // always shown (no source button)
+        JMenuItem showExile = new JMenuItem("Show exile");
+        showExile.setFocusable(false);
+        showExile.addActionListener(e -> {
+            if (exileWindow != null) {
+                exileWindow.showIfNotEmpty();
+            }
+        });
+        menu.add(showExile);
         JMenuItem resetCardDetail = new JMenuItem("Reset card detail position");
         resetCardDetail.setFocusable(false);
         resetCardDetail.addActionListener(e -> resetCardDetailBounds());
@@ -906,9 +914,9 @@ public final class GamePanel extends javax.swing.JPanel {
         if (pickMultiNumber != null) {
             pickMultiNumber.removeDialog();
         }
-        for (CardInfoWindowDialog windowDialog : exiles.values()) {
-            windowDialog.cleanUp();
-            windowDialog.removeDialog();
+        if (exileWindow != null) {
+            exileWindow.cleanUp();
+            exileWindow.removeDialog();
         }
         for (CardInfoWindowDialog windowDialog : graveyardWindows.values()) {
             windowDialog.cleanUp();
@@ -989,8 +997,8 @@ public final class GamePanel extends javax.swing.JPanel {
             playAreaPanel.changeGUISize();
         }
 
-        for (CardInfoWindowDialog windowDialog : exiles.values()) {
-            windowDialog.changeGUISize();
+        if (exileWindow != null) {
+            exileWindow.changeGUISize();
         }
         for (CardInfoWindowDialog windowDialog : revealed.values()) {
             windowDialog.changeGUISize();
@@ -1740,16 +1748,13 @@ public final class GamePanel extends javax.swing.JPanel {
 
         displayStack(lastGameData.game, bigCard, feedbackPanel, gameId);
 
-        // auto-show exile views
-        for (ExileView exile : lastGameData.game.getExile()) {
-            CardInfoWindowDialog exileWindow = exiles.getOrDefault(exile.getId(), null);
-            if (exileWindow == null) {
-                exileWindow = new CardInfoWindowDialog(ShowType.EXILE, exile.getName());
-                exiles.put(exile.getId(), exileWindow);
-                MageFrame.getDesktop().add(exileWindow, exileWindow.isModal() ? JLayeredPane.MODAL_LAYER : JLayeredPane.PALETTE_LAYER);
-                exileWindow.show();
-            }
-            exileWindow.loadCardsAndShow(exile, bigCard, gameId);
+        // auto-show exile views: all zones in one window
+        if (exileWindow == null && !lastGameData.game.getExile().isEmpty()) {
+            exileWindow = new ExileWindow();
+            MageFrame.getDesktop().add(exileWindow, JLayeredPane.PALETTE_LAYER);
+        }
+        if (exileWindow != null) {
+            exileWindow.update(lastGameData.game.getExile(), bigCard, gameId);
         }
 
         // update open or remove closed card hints windows
@@ -2084,8 +2089,8 @@ public final class GamePanel extends javax.swing.JPanel {
 
         // hide the non modal windows (because otherwise they are shown on top of the new active pane)
         // TODO: is it need to hide other dialogs like graveyards (CardsView)?
-        for (CardInfoWindowDialog windowDialog : exiles.values()) {
-            windowDialog.hideDialog();
+        if (exileWindow != null) {
+            exileWindow.onDeactivated();
         }
         for (CardInfoWindowDialog windowDialog : revealed.values()) {
             windowDialog.hideDialog();
@@ -2113,8 +2118,8 @@ public final class GamePanel extends javax.swing.JPanel {
         SwingUtilities.invokeLater(this::restoreSplitters);
 
         // hide the non modal windows (because otherwise they are shown on top of the new active pane)
-        for (CardInfoWindowDialog windowDialog : exiles.values()) {
-            windowDialog.show();
+        if (exileWindow != null) {
+            exileWindow.onActivated();
         }
         for (CardInfoWindowDialog windowDialog : revealed.values()) {
             windowDialog.show();
