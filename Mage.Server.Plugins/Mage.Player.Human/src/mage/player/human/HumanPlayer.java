@@ -397,7 +397,9 @@ public class HumanPlayer extends PlayerImpl {
                 }
                 // wait another answer
                 if (response.hasAnswer()) {
-                    // already has own response, no need to wait next
+                    // it is the answer of the cheat's own dialogs, so drop it (example: a number would pass the priority)
+                    // the caller will ask the player again
+                    response.resetAnswers();
                 } else if (canRespond()) {
                     // no other answers, so wait current player response
                     loop = true;
