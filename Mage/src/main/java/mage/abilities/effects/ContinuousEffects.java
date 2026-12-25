@@ -15,6 +15,7 @@ import mage.filter.predicate.Predicates;
 import mage.filter.predicate.mageobject.CardIdPredicate;
 import mage.game.Game;
 import mage.game.events.GameEvent;
+import mage.game.events.NumberOfTriggersEvent;
 import mage.game.events.ZoneChangeEvent;
 import mage.game.permanent.Permanent;
 import mage.game.permanent.PermanentCard;
@@ -933,7 +934,9 @@ public class ContinuousEffects implements Serializable {
 
             if (rEffect != null) {
                 event.getAppliedEffects().add(rEffect.getId());
+                int amountBefore = event.getAmount();
                 caught = rEffect.replaceEvent(event, rAbility, game);
+                logReplacement(event, amountBefore, caught, rEffect, rAbility, game);
                 if (Duration.OneUse.equals(rEffect.getDuration())) {
                     rEffect.discard();
                 }
@@ -965,6 +968,78 @@ public class ContinuousEffects implements Serializable {
             // game.applyEffects();
         } while (true);
         return caught;
+    }
+
+    /**
+     * Tell in the game log which card changed an amount ("Rhox Faithmender changes A's life gain from 3 to 6 (+3)")
+     * or replaced the event entirely. The line about the event itself only knows the final amount.
+     * Prevention effects are not included, they have their own message (see preventDamage).
+     */
+    private static void logReplacement(GameEvent event, int amountBefore, boolean caught, ReplacementEffect effect, Ability ability, Game game) {
+        if (game.isSimulation() || ability == null || effect.getEffectType() != EffectType.REPLACEMENT
+                || (!caught && event.getAmount() == amountBefore)) {
+            return;
+        }
+        MageObject source = game.getObject(ability.getSourceId());
+        String what = source == null ? null : getReplacedName(event, caught, game);
+        if (what == null) {
+            return;
+        }
+        int diff = event.getAmount() - amountBefore;
+        game.informPlayers(source.getLogName() + (caught ? " replaces " : " changes ") + what
+                + (caught ? "" : " from " + amountBefore + " to " + event.getAmount() + " (" + (diff > 0 ? "+" : "") + diff + ")"));
+    }
+
+    /**
+     * What a replacement effect worked on, null for events that are not worth a log message
+     */
+    private static String getReplacedName(GameEvent event, boolean caught, Game game) {
+        Player player = game.getPlayer(event.getPlayerId());
+        String playerName = player == null ? "a player" : player.getLogName();
+        switch (event.getType()) {
+            case GAIN_LIFE:
+                return playerName + "'s life gain";
+            case LOSE_LIFE:
+                return playerName + "'s life loss";
+            case DAMAGE_PLAYER:
+            case DAMAGE_PERMANENT:
+                MageObject damageSource = game.getObject(event.getSourceId());
+                return (damageSource == null ? "" : damageSource.getLogName() + "'s ") + "damage to " + getTargetName(event, game);
+            case ADD_COUNTERS:
+                return event.getData() + " counters for " + getTargetName(event, game);
+            case CREATE_TOKEN:
+                return playerName + "'s new tokens";
+            case DRAW_CARD:
+            case DRAW_TWO_OR_MORE_CARDS:
+                return playerName + "'s card draw";
+            case MILL_CARDS:
+                return playerName + "'s mill";
+            case SCRY:
+                return playerName + "'s scry";
+            case SURVEIL:
+                return playerName + "'s surveil";
+            case PROLIFERATE:
+                return playerName + "'s proliferate";
+            case COPY_STACKOBJECT:
+                return "the number of copies of " + getTargetName(event, game);
+            case NUMBER_OF_TRIGGERS:
+                MageObject trigger = game.getObject(((NumberOfTriggersEvent) event).getSourceTrigger().getSourceId());
+                return caught || trigger == null ? null : "the number of triggers of " + trigger.getLogName();
+            default:
+                return null;
+        }
+    }
+
+    private static String getTargetName(GameEvent event, Game game) {
+        Player player = game.getPlayer(event.getTargetId());
+        if (player != null) {
+            return player.getLogName();
+        }
+        MageObject object = game.getObject(event.getTargetId());
+        if (object == null) {
+            object = game.getPermanentEntering(event.getTargetId());
+        }
+        return object == null ? "an object" : object.getLogName();
     }
 
     //20091005 - 613
