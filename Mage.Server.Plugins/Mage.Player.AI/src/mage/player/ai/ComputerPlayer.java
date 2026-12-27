@@ -127,7 +127,11 @@ public class ComputerPlayer extends PlayerImpl {
 
     @Override
     public boolean choose(Outcome outcome, Target target, Ability source, Game game, Map<String, Serializable> options) {
-        return makeChoice(outcome, target, source, game, null);
+        boolean result = makeChoice(outcome, target, source, game, null);
+        if (result) {
+            logChoice(outcome, target, source, game);
+        }
+        return result;
     }
 
     /**
@@ -240,7 +244,11 @@ public class ComputerPlayer extends PlayerImpl {
 
     @Override
     public boolean chooseTarget(Outcome outcome, Target target, Ability source, Game game) {
-        return makeChoice(outcome, target, source, game, null);
+        boolean result = makeChoice(outcome, target, source, game, null);
+        if (result && target.isNotTarget()) {
+            logChoice(outcome, target, source, game);
+        }
+        return result;
     }
 
     @Override

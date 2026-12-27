@@ -3757,6 +3757,36 @@ public abstract class PlayerImpl implements Player, Serializable {
     }
 
     /**
+     * Game log for permanents and players chosen while an effect resolves, example: Risky Move
+     * (targets are already in the log of the spell or ability, sacrificed permanents have their own log)
+     */
+    protected void logChoice(Outcome outcome, Target target, Ability source, Game game) {
+        if (game.isSimulation() || source == null || outcome == Outcome.Sacrifice) {
+            return;
+        }
+        // costs and targets are chosen before the ability is activated, "as {this} enters" abilities are static
+        if (!source.isActivated() && !(source instanceof StaticAbility)) {
+            return;
+        }
+        MageObject sourceObject = source.getSourceObject(game);
+        if (sourceObject == null
+                || (source.getRule() + sourceObject.getAbilities().getRules()).toLowerCase(Locale.ENGLISH).contains("secret")) {
+            return;
+        }
+        String chosen = target.getTargets().stream()
+                .map(id -> {
+                    Player player = game.getPlayer(id);
+                    Permanent permanent = game.getPermanent(id);
+                    return player != null ? player.getLogName() : permanent != null ? permanent.getLogName() : null;
+                })
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining(", "));
+        if (!chosen.isEmpty()) {
+            game.informPlayers(getLogName() + " chose " + chosen + CardUtil.getSourceLogName(game, source));
+        }
+    }
+
+    /**
      * Mana sources with mana costs can pay for each other, so their order can change the result,
      * example: Island, Boros Signet and Dimir Signet give {U}{R}{W} only if Dimir Signet pays for Boros Signet
      */

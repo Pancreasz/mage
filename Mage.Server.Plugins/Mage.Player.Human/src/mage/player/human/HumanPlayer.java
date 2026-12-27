@@ -738,6 +738,14 @@ public class HumanPlayer extends PlayerImpl {
 
     @Override
     public boolean choose(Outcome outcome, Target target, Ability source, Game game, Map<String, Serializable> options) {
+        boolean result = makeChoice(target, source, game, options);
+        if (result) {
+            logChoice(outcome, target, source, game);
+        }
+        return result;
+    }
+
+    private boolean makeChoice(Target target, Ability source, Game game, Map<String, Serializable> options) {
         if (!canCallFeedback(game)) {
             return false;
         }
@@ -825,6 +833,14 @@ public class HumanPlayer extends PlayerImpl {
 
     @Override
     public boolean chooseTarget(Outcome outcome, Target target, Ability source, Game game) {
+        boolean result = makeTargetChoice(target, source, game);
+        if (result && target.isNotTarget()) {
+            logChoice(outcome, target, source, game);
+        }
+        return result;
+    }
+
+    private boolean makeTargetChoice(Target target, Ability source, Game game) {
         if (!canCallFeedback(game)) {
             return false;
         }
