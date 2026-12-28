@@ -402,15 +402,10 @@ public class HumanPlayer extends PlayerImpl {
                 if (this.isGameUnderControl() != game.getPlayer(this.getId()).isGameUnderControl()) {
                     return;
                 }
-                // wait another answer
-                if (response.hasAnswer()) {
-                    // it is the answer of the cheat's own dialogs, so drop it (example: a number would pass the priority)
-                    // the caller will ask the player again
-                    response.resetAnswers();
-                } else if (canRespond()) {
-                    // no other answers, so wait current player response
-                    loop = true;
-                }
+                // the cheat's own dialogs replaced the player's question, so drop their answer (example: a number would
+                // pass the priority) and return: the caller asks again. Do not wait here: a canceled dialog leaves
+                // no answer at all, and the player would wait without a question
+                response.resetAnswers();
             }
         }
 
