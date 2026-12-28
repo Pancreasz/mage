@@ -23,7 +23,7 @@ import mage.filter.predicate.Predicates;
 import mage.game.Game;
 import mage.game.permanent.Permanent;
 import mage.players.Player;
-import mage.target.TargetCard;
+import mage.target.common.TargetCardInHand;
 import mage.util.CardUtil;
 import mage.util.GameLog;
 
@@ -78,7 +78,7 @@ class ChromeMoxEffect extends OneShotEffect {
         Player controller = game.getPlayer(source.getControllerId());
         MageObject sourceObject = source.getSourceObject(game);
         if (controller != null && sourceObject != null) {
-            TargetCard target = new TargetCard(Zone.HAND, filter);
+            TargetCardInHand target = new TargetCardInHand(filter);
             target.withNotTarget(true);
             Card cardToImprint = null;
             Permanent sourcePermanent = game.getPermanent(source.getSourceId());

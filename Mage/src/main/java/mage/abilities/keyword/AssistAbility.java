@@ -87,6 +87,14 @@ public class AssistAbility extends SimpleStaticAbility implements AlternateManaP
         }
     }
 
+    /**
+     * The player who paid mana for this spell with assist, or null
+     */
+    public static UUID getAssistingPlayer(Spell spell, Game game) {
+        UUID sourceId = spell.getSpellAbility().getSourceId();
+        return (UUID) game.getState().getValue(sourceId.toString() + game.getState().getZoneChangeCounter(sourceId) + "_assisted");
+    }
+
     @Override
     public ManaOptions getManaOptions(UUID playerId, Ability source, Game game, ManaCost unpaid) {
         ManaOptions options = new ManaOptions();
@@ -192,7 +200,7 @@ class AssistEffect extends OneShotEffect {
                 }
                 ManaUtil.payGeneric(paying, amountToPay, cost.getUsedManaToPay());
                 game.informPlayers(targetPlayer.getLogName() + " paid {" + amountToPay + "} for " + controller.getLogName());
-                game.getState().setValue(source.getSourceId().toString() + game.getState().getZoneChangeCounter(source.getSourceId()) + "_assisted", true);
+                game.getState().setValue(source.getSourceId().toString() + game.getState().getZoneChangeCounter(source.getSourceId()) + "_assisted", targetPlayer.getId());
 
                 // assist must be used before activating mana abilities, so no need to switch step after usage
                 // (mana and other special abilities can be used after assist)

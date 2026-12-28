@@ -480,6 +480,7 @@ public final class StarTrek extends ExpansionSet {
         cards.add(new SetCardInfo("Vexing Drone", 45, Rarity.COMMON, mage.cards.v.VexingDrone.class));
         cards.add(new SetCardInfo("Vulcan", 305, Rarity.COMMON, mage.cards.v.Vulcan.class, NON_FULL_USE_VARIOUS));
         cards.add(new SetCardInfo("Vulcan", 579, Rarity.COMMON, mage.cards.v.Vulcan.class, NON_FULL_USE_VARIOUS));
+        cards.add(new SetCardInfo("Vulcan Mind-Meld", 88, Rarity.UNCOMMON, mage.cards.v.VulcanMindMeld.class));
         cards.add(new SetCardInfo("Warp Core", 274, Rarity.COMMON, mage.cards.w.WarpCore.class));
         cards.add(new SetCardInfo("Warp Speed", 223, Rarity.UNCOMMON, mage.cards.w.WarpSpeed.class, NON_FULL_USE_VARIOUS));
         cards.add(new SetCardInfo("Warp Speed", 387, Rarity.UNCOMMON, mage.cards.w.WarpSpeed.class, NON_FULL_USE_VARIOUS));
