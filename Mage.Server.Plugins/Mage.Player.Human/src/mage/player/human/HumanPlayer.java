@@ -398,7 +398,9 @@ public class HumanPlayer extends PlayerImpl {
                 }
                 // wait another answer
                 if (response.hasAnswer()) {
-                    // already has own response, no need to wait next
+                    // it is the answer of the cheat's own dialogs, so drop it (example: a number would pass the priority)
+                    // the caller will ask the player again
+                    response.resetAnswers();
                 } else if (canRespond()) {
                     // no other answers, so wait current player response
                     loop = true;
@@ -737,6 +739,14 @@ public class HumanPlayer extends PlayerImpl {
 
     @Override
     public boolean choose(Outcome outcome, Target target, Ability source, Game game, Map<String, Serializable> options) {
+        boolean result = makeChoice(target, source, game, options);
+        if (result) {
+            logChoice(outcome, target, source, game);
+        }
+        return result;
+    }
+
+    private boolean makeChoice(Target target, Ability source, Game game, Map<String, Serializable> options) {
         if (!canCallFeedback(game)) {
             return false;
         }
@@ -824,6 +834,14 @@ public class HumanPlayer extends PlayerImpl {
 
     @Override
     public boolean chooseTarget(Outcome outcome, Target target, Ability source, Game game) {
+        boolean result = makeTargetChoice(target, source, game);
+        if (result && target.isNotTarget()) {
+            logChoice(outcome, target, source, game);
+        }
+        return result;
+    }
+
+    private boolean makeTargetChoice(Target target, Ability source, Game game) {
         if (!canCallFeedback(game)) {
             return false;
         }

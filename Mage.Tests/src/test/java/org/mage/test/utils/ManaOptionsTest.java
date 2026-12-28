@@ -505,7 +505,7 @@ public class ManaOptionsTest extends CardTestPlayerBase {
 
         ManaOptions manaOptions = playerA.getAvailableManaTest(currentGame);
 
-        Assert.assertEquals("mana variations don't fit", 16, manaOptions.size());
+        Assert.assertEquals("mana variations don't fit", 21, manaOptions.size());
         assertManaOptions("{C}{C}{C}{C}{W}{W}{W}", manaOptions);
         assertManaOptions("{C}{C}{C}{W}{W}{W}{W}", manaOptions);
         assertManaOptions("{C}{C}{C}{W}{W}{W}{B}", manaOptions);
@@ -522,6 +522,12 @@ public class ManaOptionsTest extends CardTestPlayerBase {
         assertManaOptions("{C}{W}{W}{B}{B}{B}{B}", manaOptions);
         assertManaOptions("{C}{W}{B}{B}{B}{B}{B}", manaOptions);
         assertManaOptions("{C}{B}{B}{B}{B}{B}{B}", manaOptions);
+        // Crystal Quarry's {5} paid by other lands (before or after the last Fetid Heath)
+        assertManaOptions("{C}{W}{U}{B}{R}{G}", manaOptions);
+        assertManaOptions("{W}{W}{U}{B}{R}{G}", manaOptions);
+        assertManaOptions("{W}{U}{B}{B}{R}{G}", manaOptions);
+        assertManaOptions("{R}{G}{W}{W}{W}{U}", manaOptions);
+        assertManaOptions("{U}{B}{B}{B}{R}{G}", manaOptions);
     }
 
     @Test
@@ -581,6 +587,56 @@ public class ManaOptionsTest extends CardTestPlayerBase {
         assertManaOptions("{G}{G}{W}", manaOptions);
         assertManaOptions("{G}{W}{U}", manaOptions);
         assertManaOptions("{G}{W}{W}", manaOptions);
+    }
+
+    /**
+     * Signets can pay for each other, so all orders must be checked
+     */
+    @Test
+    public void testSignetsInAnyOrder() {
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 1);
+        // {1}, {T}: Add {R}{W}.
+        addCard(Zone.BATTLEFIELD, playerA, "Boros Signet", 1);
+        // {1}, {T}: Add {U}{B}.
+        addCard(Zone.BATTLEFIELD, playerA, "Dimir Signet", 1);
+
+        setStopAt(1, PhaseStep.PRECOMBAT_MAIN);
+        execute();
+
+        ManaOptions manaOptions = playerA.getAvailableManaTest(currentGame);
+
+        assertManaOptions("{W}{U}{B}", manaOptions); // Boros pays for Dimir
+        assertManaOptions("{U}{B}{R}", manaOptions);
+        assertManaOptions("{U}{R}{W}", manaOptions); // Dimir pays for Boros
+        assertManaOptions("{W}{B}{R}", manaOptions);
+        Assert.assertEquals("mana variations don't fit", 4, manaOptions.size());
+    }
+
+    @Test
+    public void testSignetsInAnyOrder_Cast() {
+        addCard(Zone.BATTLEFIELD, playerA, "Island", 1);
+        addCard(Zone.BATTLEFIELD, playerA, "Boros Signet", 1);
+        addCard(Zone.BATTLEFIELD, playerA, "Dimir Signet", 1);
+        addCard(Zone.HAND, playerA, "Mantis Rider", 1); // {U}{R}{W}
+        addCard(Zone.HAND, playerA, "Hill Giant", 1); // {3}{R}, too expensive
+
+        checkPlayableAbility("can pay", 1, PhaseStep.PRECOMBAT_MAIN, playerA, "Cast Mantis Rider", true);
+        checkPlayableAbility("can't pay", 1, PhaseStep.PRECOMBAT_MAIN, playerA, "Cast Hill Giant", false);
+
+        setStrictChooseMode(true);
+        setStopAt(1, PhaseStep.PRECOMBAT_MAIN);
+        execute();
+    }
+
+    @Test
+    public void testSignetsInAnyOrder_NoStartingMana() {
+        addCard(Zone.BATTLEFIELD, playerA, "Boros Signet", 1);
+        addCard(Zone.BATTLEFIELD, playerA, "Dimir Signet", 1);
+
+        setStopAt(1, PhaseStep.PRECOMBAT_MAIN);
+        execute();
+
+        Assert.assertEquals("can't use without mana", 0, playerA.getAvailableManaTest(currentGame).size());
     }
 
     /**

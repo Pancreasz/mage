@@ -85,6 +85,12 @@ public abstract class PlayerImpl implements Player, Serializable {
             put(PhaseStep.DECLARE_ATTACKERS, Step.StepPart.PRE).build();
 
     /**
+     * Limits for mana calculation with all possible orders of mana sources with costs (it's called very often)
+     */
+    private static final int MAX_MANA_SOURCES_IN_ANY_ORDER = 4;
+    private static final int MAX_MANA_OPTIONS_IN_ANY_ORDER = 100;
+
+    /**
      * Used to cancel waiting requests send to the player
      */
     protected boolean abort;
@@ -3688,6 +3694,11 @@ public abstract class PlayerImpl implements Player, Serializable {
             availableMana.addMana(manaAbilities, game);
         }
 
+        if (isOrderOfManaSourcesImportant(sourceWithCosts, availableMana)) {
+            availableMana = addManaWithCostInAnyOrder(availableMana, sourceWithCosts, game);
+            sourceWithCosts.clear();
+        }
+
         boolean anAbilityWasUsed = true;
         boolean usePoolDependantAbilities = false; // use such abilities later than other if possible because it can maximize mana production
         while (anAbilityWasUsed && !sourceWithCosts.isEmpty()) {
@@ -3718,6 +3729,68 @@ public abstract class PlayerImpl implements Player, Serializable {
 
         // make sure it independent of sim game
         return availableMana.copy();
+    }
+
+    /**
+     * Game log for permanents and players chosen while an effect resolves, example: Risky Move
+     * (targets are already in the log of the spell or ability, sacrificed permanents have their own log)
+     */
+    protected void logChoice(Outcome outcome, Target target, Ability source, Game game) {
+        if (game.isSimulation() || source == null || outcome == Outcome.Sacrifice) {
+            return;
+        }
+        // costs and targets are chosen before the ability is activated, "as {this} enters" abilities are static
+        if (!source.isActivated() && !(source instanceof StaticAbility)) {
+            return;
+        }
+        MageObject sourceObject = source.getSourceObject(game);
+        if (sourceObject == null
+                || (source.getRule() + sourceObject.getAbilities().getRules()).toLowerCase(Locale.ENGLISH).contains("secret")) {
+            return;
+        }
+        String chosen = target.getTargets().stream()
+                .map(id -> {
+                    Player player = game.getPlayer(id);
+                    Permanent permanent = game.getPermanent(id);
+                    return player != null ? player.getLogName() : permanent != null ? permanent.getLogName() : null;
+                })
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining(", "));
+        if (!chosen.isEmpty()) {
+            game.informPlayers(getLogName() + " chose " + chosen + CardUtil.getSourceLogName(game, source));
+        }
+    }
+
+    /**
+     * Mana sources with mana costs can pay for each other, so their order can change the result,
+     * example: Island, Boros Signet and Dimir Signet give {U}{R}{W} only if Dimir Signet pays for Boros Signet
+     */
+    private static boolean isOrderOfManaSourcesImportant(List<Abilities<ActivatedManaAbilityImpl>> sourceWithCosts, ManaOptions availableMana) {
+        return sourceWithCosts.size() > 1
+                && sourceWithCosts.size() <= MAX_MANA_SOURCES_IN_ANY_ORDER
+                && availableMana.size() <= MAX_MANA_OPTIONS_IN_ANY_ORDER
+                && sourceWithCosts.stream().noneMatch(Abilities::hasPoolDependantAbilities)
+                && sourceWithCosts.stream().map(abilities -> abilities.getRules().toString()).distinct().count() > 1;
+    }
+
+    /**
+     * All mana options from using the sources in every possible order. Calculated by sets of used sources: options of
+     * the set are options of the smaller sets plus the last used source (so it doesn't repeat the same calculations).
+     */
+    private static ManaOptions addManaWithCostInAnyOrder(ManaOptions startingMana, List<Abilities<ActivatedManaAbilityImpl>> sources, Game game) {
+        ManaOptions[] optionsBySet = new ManaOptions[1 << sources.size()];
+        optionsBySet[0] = startingMana;
+        for (int set = 1; set < optionsBySet.length; set++) {
+            optionsBySet[set] = new ManaOptions();
+            for (int last = 0; last < sources.size(); last++) {
+                if ((set & 1 << last) != 0) {
+                    ManaOptions options = optionsBySet[set ^ 1 << last].copy();
+                    options.addManaWithCost(sources.get(last), game);
+                    optionsBySet[set].addAll(options);
+                }
+            }
+        }
+        return optionsBySet[optionsBySet.length - 1];
     }
 
     /**
