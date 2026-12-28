@@ -64,5 +64,6 @@ public enum PlayerAction {
     UNHOLD_PRIORITY,
     VIEW_LIMITED_DECK,
     VIEW_SIDEBOARD,
-    TOGGLE_RECORD_MACRO
+    TOGGLE_RECORD_MACRO,
+    BOARD_TOOL // shortcut for loops: many tokens or counters at once, see BoardTool
 }

@@ -45,6 +45,7 @@ import mage.target.common.TargetAttackingCreature;
 import mage.target.common.TargetDefender;
 import mage.target.targetpointer.TargetPointer;
 import mage.util.*;
+import mage.utils.BoardTool;
 import mage.utils.SystemUtil;
 import org.apache.log4j.Logger;
 
@@ -123,6 +124,11 @@ public class HumanPlayer extends PlayerImpl {
     protected Map<String, Boolean> requestAutoAnswerText = new HashMap<>();
 
     protected boolean holdingPriority;
+
+    // board tool: request from the network thread, waits for the game thread
+    private static final String BOARD_TOOL_ANSWER = "boardTool";
+    private transient volatile Map<?, ?> boardToolRequest;
+    private transient volatile boolean waitingOnPriority;
 
     protected ConcurrentLinkedQueue<PlayerResponse> actionQueue = new ConcurrentLinkedQueue<>();
     protected ConcurrentLinkedQueue<PlayerResponse> actionQueueSaved = new ConcurrentLinkedQueue<>();
@@ -1445,7 +1451,12 @@ public class HumanPlayer extends PlayerImpl {
                 if (!isExecutingMacro()) {
                     game.firePriorityEvent(playerId);
                 }
-                waitForResponse(game);
+                waitingOnPriority = true;
+                try {
+                    waitForResponse(game);
+                } finally {
+                    waitingOnPriority = false;
+                }
 
                 if (game.executingRollback()) {
                     return true;
@@ -1471,6 +1482,14 @@ public class HumanPlayer extends PlayerImpl {
             if (response.getString() != null
                     && response.getString().equals("special")) {
                 activateSpecialAction(game, null);
+            } else if (response.getString() != null
+                    && response.getString().equals(BOARD_TOOL_ANSWER)) {
+                Map<?, ?> request = boardToolRequest;
+                boardToolRequest = null;
+                if (request != null) {
+                    BoardTool.execute(game, this, request, BoardTool.isTestMode());
+                }
+                return true;
             } else if (responseId != null) {
                 boolean result = false;
                 MageObject object = game.getObject(responseId);
@@ -2866,6 +2885,15 @@ public class HumanPlayer extends PlayerImpl {
                 break;
             case UNHOLD_PRIORITY:
                 holdingPriority = false;
+                break;
+            case BOARD_TOOL:
+                // runs in the game thread, as an answer to the priority question
+                if (data instanceof Map && waitingOnPriority) {
+                    boardToolRequest = (Map<?, ?>) data;
+                    setResponseString(BOARD_TOOL_ANSWER);
+                } else {
+                    game.informPlayer(this, "You can use it only when the game waits for you to play or pass.");
+                }
                 break;
             case TOGGLE_RECORD_MACRO:
                 if (true) {
