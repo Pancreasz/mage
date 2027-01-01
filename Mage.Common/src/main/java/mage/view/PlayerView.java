@@ -58,6 +58,8 @@ public class PlayerView implements Serializable {
     private final boolean passedUntilEndStepBeforeMyTurn; // F11, visible for controlled player only
     private final boolean monarch;
     private final boolean initiative;
+    private final int landsPlayed; // this turn
+    private final int landsPerTurn;
     private final List<String> designationNames = new ArrayList<>();
 
     public PlayerView(Player player, GameState state, Game game, UUID createdForPlayerId, UUID watcherUserId) {
@@ -159,12 +161,14 @@ public class PlayerView implements Serializable {
             this.passedTurn = false;
             this.passedUntilEndOfTurn = false;
             this.passedUntilNextMain = false;
-            this.passedAllTurns = false;
+            this.passedAllTurns = player.isComputer() && player.getPassedAllTurns(); // a computer player told to only pass
             this.passedUntilStackResolved = false;
             this.passedUntilEndStepBeforeMyTurn = false;
         }
         this.monarch = player.getId().equals(game.getMonarchId());
         this.initiative = player.getId().equals(game.getInitiativeId());
+        this.landsPlayed = player.getLandsPlayed();
+        this.landsPerTurn = player.getLandsPerTurn();
         for (Designation designation : player.getDesignations()) {
             this.designationNames.add(designation.getName());
         }
@@ -329,6 +333,14 @@ public class PlayerView implements Serializable {
 
     public boolean isInitiative() {
         return initiative;
+    }
+
+    public int getLandsPlayed() {
+        return landsPlayed;
+    }
+
+    public int getLandsPerTurn() {
+        return landsPerTurn;
     }
 
     public List<String> getDesignationNames() {

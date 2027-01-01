@@ -5,6 +5,7 @@ import mage.abilities.ActivatedAbility;
 import mage.abilities.common.PassAbility;
 import mage.cards.Card;
 import mage.constants.PhaseStep;
+import mage.constants.PlayerAction;
 import mage.constants.RangeOfInfluence;
 import mage.constants.Zone;
 import mage.game.Game;
@@ -19,6 +20,7 @@ import org.apache.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.*;
 
@@ -36,6 +38,8 @@ public class ComputerPlayerMCTS extends ComputerPlayer {
     protected int maxThinkTime;
     private static final Logger logger = Logger.getLogger(ComputerPlayerMCTS.class);
     private int poolSize;
+    // told by a player to only pass: no thinking, no attacks, no blocks. Set from the network thread
+    private volatile boolean passOnly;
 
     private ExecutorService threadPoolSimulations = null;
 
@@ -52,6 +56,24 @@ public class ComputerPlayerMCTS extends ComputerPlayer {
 
     public ComputerPlayerMCTS(final ComputerPlayerMCTS player) {
         super(player);
+        this.passOnly = player.passOnly;
+    }
+
+    /**
+     * BOARD_TOOL with "bots" = pass / play: only pass, or play again. A running calculation ends by its own time limit
+     */
+    @Override
+    public void sendPlayerAction(PlayerAction playerAction, Game game, Object data) {
+        if (playerAction == PlayerAction.BOARD_TOOL && data instanceof Map) {
+            passOnly = "pass".equals(((Map<?, ?>) data).get("bots"));
+            return;
+        }
+        super.sendPlayerAction(playerAction, game, data);
+    }
+
+    @Override
+    public boolean getPassedAllTurns() {
+        return passOnly;
     }
 
     @Override
@@ -76,7 +98,14 @@ public class ComputerPlayerMCTS extends ComputerPlayer {
         }
         game.getState().setPriorityPlayerId(playerId);
         game.firePriorityEvent(playerId);
-        getNextAction(game, NextAction.PRIORITY);
+        if (!passOnly) {
+            getNextAction(game, NextAction.PRIORITY);
+        }
+        if (passOnly) { // can be told while thinking
+            root = null;
+            pass(game);
+            return false;
+        }
         Ability ability = root.getAction();
         if (ability == null)
             logger.fatal("null ability");
@@ -117,9 +146,15 @@ public class ComputerPlayerMCTS extends ComputerPlayer {
 
     @Override
     public void selectAttackers(Game game, UUID attackingPlayerId) {
+        if (passOnly) {
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         sb.append(game.getTurn().getValue(game.getTurnNum())).append(" player ").append(name).append(" attacking with: ");
         getNextAction(game, NextAction.SELECT_ATTACKERS);
+        if (passOnly) {
+            return; // told while thinking
+        }
         Combat combat = root.getCombat();
         UUID opponentId = game.getCombat().getDefenders().iterator().next();
         for (UUID attackerId : combat.getAttackers()) {
@@ -132,9 +167,15 @@ public class ComputerPlayerMCTS extends ComputerPlayer {
 
     @Override
     public void selectBlockers(Ability source, Game game, UUID defendingPlayerId) {
+        if (passOnly) {
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         sb.append(game.getTurn().getValue(game.getTurnNum())).append(" player ").append(name).append(" blocking: ");
         getNextAction(game, NextAction.SELECT_BLOCKERS);
+        if (passOnly) {
+            return; // told while thinking
+        }
         Combat simulatedCombat = root.getCombat();
         List<CombatGroup> currentGroups = game.getCombat().getGroups();
         for (int i = 0; i < currentGroups.size(); i++) {

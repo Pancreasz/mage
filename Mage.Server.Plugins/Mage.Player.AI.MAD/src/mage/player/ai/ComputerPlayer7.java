@@ -45,6 +45,10 @@ public class ComputerPlayer7 extends ComputerPlayer6 {
     private boolean priorityPlay(Game game) {
         game.getState().setPriorityPlayerId(playerId);
         game.firePriorityEvent(playerId);
+        if (passOnly) {
+            pass(game);
+            return false;
+        }
         switch (game.getTurnStepType()) {
             case UPKEEP:
             case DRAW:
@@ -117,6 +121,9 @@ public class ComputerPlayer7 extends ComputerPlayer6 {
             SimulationNode2.resetCount();
             root = new SimulationNode2(null, sim, maxDepth, playerId);
             addActionsTimed(); // TODO: root can be null again after addActionsTimed O_o need to research (it's a CPU AI problem?)
+            if (passOnly) {
+                return; // stopped while thinking: the result is only half done
+            }
             if (root != null && root.children != null && !root.children.isEmpty()) {
                 logger.trace("After add actions timed: root.children.size = " + root.children.size());
                 root = root.children.get(0);

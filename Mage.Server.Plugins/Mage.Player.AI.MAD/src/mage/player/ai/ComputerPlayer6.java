@@ -12,6 +12,7 @@ import mage.abilities.keyword.*;
 import mage.cards.Cards;
 import mage.choices.Choice;
 import mage.constants.Outcome;
+import mage.constants.PlayerAction;
 import mage.constants.RangeOfInfluence;
 import mage.counters.CounterType;
 import mage.filter.StaticFilters;
@@ -64,6 +65,7 @@ public class ComputerPlayer6 extends ComputerPlayer {
             new LinkedBlockingQueue<>(),
             new XmageThreadFactory(ThreadUtils.THREAD_PREFIX_AI_SIMULATION_MAD)
     );
+    private static final int FIRST_DEPTH = 4;
     protected int maxDepth;
     protected int maxNodes;
     protected int maxThinkTimeSecs;
@@ -71,6 +73,9 @@ public class ComputerPlayer6 extends ComputerPlayer {
     protected Combat combat;
     protected int currentScore;
     protected SimulationNode2 root;
+    // told by a player to only pass: no thinking, no attacks, no blocks. Set from the network thread
+    protected volatile boolean passOnly;
+    private transient volatile FutureTask<Integer> thinking;
     List<Permanent> attackersList = new ArrayList<>();
     List<Permanent> attackersToCheck = new ArrayList<>();
 
@@ -108,6 +113,28 @@ public class ComputerPlayer6 extends ComputerPlayer {
         }
         this.actions.addAll(player.actions);
         this.actionCache = player.actionCache;
+        this.passOnly = player.passOnly;
+    }
+
+    /**
+     * BOARD_TOOL with "bots" = pass / play: stop thinking and only pass, or play again
+     */
+    @Override
+    public void sendPlayerAction(PlayerAction playerAction, Game game, Object data) {
+        if (playerAction == PlayerAction.BOARD_TOOL && data instanceof Map) {
+            passOnly = "pass".equals(((Map<?, ?>) data).get("bots"));
+            FutureTask<Integer> task = thinking;
+            if (passOnly && task != null) {
+                task.cancel(true);
+            }
+            return;
+        }
+        super.sendPlayerAction(playerAction, game, data);
+    }
+
+    @Override
+    public boolean getPassedAllTurns() {
+        return passOnly;
     }
 
     /**
@@ -431,26 +458,54 @@ public class ComputerPlayer6 extends ComputerPlayer {
     }
 
     /**
-     * Base call for simulation of AI actions
-     *
-     * @return
+     * Compares all actions with a short look ahead first, then again with a longer one while there is time. One deep
+     * search follows the first action to its end before it looks at the second: out of time, it compared nothing.
      */
     protected Integer addActionsTimed() {
+        final int fullDepth = maxDepth;
+        final long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(maxThinkTimeSecs);
+        final Game start = root.game;
+        SimulationNode2 best = null;
+        int score = 0;
+        try {
+            for (int depth = Math.min(FIRST_DEPTH, fullDepth); ; depth = Math.min(depth + 2, fullDepth)) {
+                maxDepth = depth;
+                SimulationNode2.resetCount();
+                root = new SimulationNode2(null, start.createSimulationForAI(), depth, playerId);
+                Integer res = searchTimed(end - System.nanoTime());
+                boolean finished = res != null && SimulationNode2.nodeCount <= maxNodes;
+                if (best == null || finished) { // a half done search saw only some of the actions
+                    best = root;
+                    score = res == null ? 0 : res;
+                }
+                if (!finished || passOnly || depth == fullDepth || score == GameStateEvaluator2.WIN_GAME_SCORE
+                        || end - System.nanoTime() <= 0) {
+                    return score;
+                }
+            }
+        } finally {
+            maxDepth = fullDepth;
+            root = best;
+        }
+    }
+
+    /**
+     * One search from the root; null: not finished (no time, stopped or a game error)
+     */
+    private Integer searchTimed(long nanos) {
         // TODO: all actions added and calculated one by one,
         //  multithreading do not supported here
         // run new game simulation in parallel thread
         FutureTask<Integer> task = new FutureTask<>(() -> addActions(root, maxDepth, Integer.MIN_VALUE, Integer.MAX_VALUE));
+        thinking = task;
+        if (passOnly) {
+            return null; // told to stop just now
+        }
         threadPoolSimulations.execute(task);
         try {
-            int maxSeconds = maxThinkTimeSecs;
-            if (COMPUTER_DISABLE_TIMEOUT_IN_GAME_SIMULATIONS) {
-                maxSeconds = 3600;
-            }
-            logger.debug("maxThink: " + maxSeconds + " seconds ");
-            Integer res = task.get(maxSeconds, TimeUnit.SECONDS);
-            if (res != null) {
-                return res;
-            }
+            return task.get(COMPUTER_DISABLE_TIMEOUT_IN_GAME_SIMULATIONS ? TimeUnit.HOURS.toNanos(1) : nanos, TimeUnit.NANOSECONDS);
+        } catch (CancellationException e) {
+            logger.debug("AI player was told to stop thinking: " + getName());
         } catch (TimeoutException | InterruptedException e) {
             // AI thinks too long
             // how-to fix: look at stack info - it can contain bad ability with infinite choose dialog
@@ -476,9 +531,10 @@ public class ComputerPlayer6 extends ComputerPlayer {
             // ?
             logger.error("AI simulation catch unknown error: " + e, e);
             task.cancel(true);
+        } finally {
+            thinking = null;
         }
-        //TODO: timeout handling
-        return 0;
+        return null;
     }
 
     private void printFreezeNode(SimulationNode2 root) {
@@ -1155,12 +1211,18 @@ public class ComputerPlayer6 extends ComputerPlayer {
     @Override
     public void selectAttackers(Game game, UUID attackingPlayerId) {
         logger.debug("selectAttackers");
+        if (passOnly) {
+            return;
+        }
         declareAttackers(game, playerId);
     }
 
     @Override
     public void selectBlockers(Ability source, Game game, UUID defendingPlayerId) {
         logger.debug("selectBlockers");
+        if (passOnly) {
+            return;
+        }
         declareBlockers(game, playerId);
     }
 

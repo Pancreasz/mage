@@ -5,7 +5,10 @@ import mage.game.permanent.Permanent;
 import mage.players.Player;
 import org.apache.log4j.Logger;
 
+import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import mage.abilities.Ability;
 import mage.abilities.effects.Effect;
 import mage.constants.Outcome;
@@ -29,20 +32,19 @@ public final class GameStateEvaluator2 {
     }
 
     public static PlayerEvaluateScore evaluate(UUID playerId, Game game, boolean useCombatPermanentScore) {
-        // TODO: add multi opponents support, so AI can take better actions
         Player player = game.getPlayer(playerId);
         // must find all leaved opponents
-        Player opponent = game.getPlayer(game.getOpponents(playerId, false).stream().findFirst().orElse(null));
-        if (opponent == null) {
+        List<Player> opponents = game.getOpponents(playerId, false).stream().map(game::getPlayer).filter(Objects::nonNull).collect(Collectors.toList());
+        if (opponents.isEmpty()) {
             return new PlayerEvaluateScore(playerId, WIN_GAME_SCORE);
         }
 
         if (game.checkIfGameIsOver()) {
             if (player.hasLost()
-                    || opponent.hasWon()) {
+                    || opponents.stream().anyMatch(Player::hasWon)) {
                 return new PlayerEvaluateScore(playerId, LOSE_GAME_SCORE);
             }
-            if (opponent.hasLost()
+            if (opponents.stream().allMatch(Player::hasLost)
                     || player.hasWon()) {
                 return new PlayerEvaluateScore(playerId, WIN_GAME_SCORE);
             }
@@ -52,11 +54,11 @@ public final class GameStateEvaluator2 {
         int opponentLifeScore = 0;
         if (player.getLife() <= 0) { // we don't want a tie
             playerLifeScore = ArtificialScoringSystem.LOSE_GAME_SCORE;
-        } else if (opponent.getLife() <= 0) {
+        } else if (opponents.stream().allMatch(opponent -> opponent.getLife() <= 0)) {
             playerLifeScore = ArtificialScoringSystem.WIN_GAME_SCORE;
         } else {
             playerLifeScore = ArtificialScoringSystem.getLifeScore(player.getLife());
-            opponentLifeScore = ArtificialScoringSystem.getLifeScore(opponent.getLife()); // TODO: minus
+            opponentLifeScore = opponents.stream().mapToInt(opponent -> ArtificialScoringSystem.getLifeScore(opponent.getLife())).sum(); // TODO: minus
         }
 
         int playerPermanentsScore = 0;
@@ -80,11 +82,13 @@ public final class GameStateEvaluator2 {
             }
 
             // add values of opponent
-            for (Permanent permanent : game.getBattlefield().getAllActivePermanents(opponent.getId())) {
-                int onePermScore = evaluatePermanent(permanent, game, useCombatPermanentScore);
-                opponentPermanentsScore += onePermScore;
-                if (logger.isDebugEnabled()) {
-                    sbOpponent.append(permanent.getName()).append('[').append(onePermScore).append("] ");
+            for (Player opponent : opponents) {
+                for (Permanent permanent : game.getBattlefield().getAllActivePermanents(opponent.getId())) {
+                    int onePermScore = evaluatePermanent(permanent, game, useCombatPermanentScore);
+                    opponentPermanentsScore += onePermScore;
+                    if (logger.isDebugEnabled()) {
+                        sbOpponent.append(permanent.getName()).append('[').append(onePermScore).append("] ");
+                    }
                 }
             }
             if (logger.isDebugEnabled()) {
@@ -110,7 +114,7 @@ public final class GameStateEvaluator2 {
         //   * known card by card evaluator;
         //   * unknown card by max value (so AI will use reveal to make opponent's total score lower -- is it helps???)
         int playerHandScore = player.getHand().size() * HAND_CARD_SCORE;
-        int opponentHandScore = opponent.getHand().size() * HAND_CARD_SCORE;
+        int opponentHandScore = opponents.stream().mapToInt(opponent -> opponent.getHand().size()).sum() * HAND_CARD_SCORE;
 
         int score = (playerLifeScore - opponentLifeScore)
                 + (playerPermanentsScore - opponentPermanentsScore)

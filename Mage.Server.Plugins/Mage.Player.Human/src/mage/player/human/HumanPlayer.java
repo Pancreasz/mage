@@ -2882,6 +2882,18 @@ public class HumanPlayer extends PlayerImpl {
                 holdingPriority = false;
                 break;
             case BOARD_TOOL:
+                if (data instanceof Map && ((Map<?, ?>) data).containsKey("bots")) {
+                    // works any time, also while a computer player thinks
+                    for (Player player : game.getState().getPlayers().values()) {
+                        if (player.isComputer()) {
+                            player.sendPlayerAction(playerAction, game, data);
+                        }
+                    }
+                    game.informPlayers(getLogName() + ("pass".equals(((Map<?, ?>) data).get("bots"))
+                            ? " tells the computer players to only pass"
+                            : " lets the computer players play again"));
+                    break;
+                }
                 // runs in the game thread, as an answer to the priority question
                 if (data instanceof Map && waitingOnPriority) {
                     boardToolRequest = (Map<?, ?>) data;
@@ -3012,8 +3024,10 @@ public class HumanPlayer extends PlayerImpl {
     }
 
     protected boolean passWithManaPoolCheck(Game game) {
+        // empty a copy, so mana that stays (e.g. "until end of turn, you don't lose this mana") doesn't ask
         if (userData.confirmEmptyManaPool()
-                && game.getStack().isEmpty() && getManaPool().count() > 0 && getManaPool().canLostManaOnEmpty()) {
+                && game.getStack().isEmpty() && getManaPool().count() > 0 && getManaPool().canLostManaOnEmpty()
+                && getManaPool().copy().emptyPool(game) > 0) {
             String message = GameLog.getPlayerConfirmColoredText("You still have mana in your mana pool and it will be lost. Pass anyway?");
             if (!chooseUse(Outcome.Detriment, message, null, game)) {
                 sendPlayerAction(PlayerAction.PASS_PRIORITY_CANCEL_ALL_ACTIONS, game, null);

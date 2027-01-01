@@ -818,6 +818,12 @@ public class ComputerPlayer extends PlayerImpl {
         // Be proactive! Always use abilities, the evaluation function will decide if it's good or not
         // Otherwise some abilities won't be used by AI like LoseTargetEffect that has "bad" outcome
         // but still is good when targets opponent
+        if (outcome == Outcome.Untap && source != null && source.getRule().contains("untap {this}")) {
+            Permanent permanent = game.getPermanent(source.getSourceId());
+            if (permanent != null && !permanent.isTapped()) {
+                return false; // nothing to untap: Mana Vault asks every upkeep
+            }
+        }
         return outcome != Outcome.AIDontUseIt; // Added for Desecration Demon sacrifice ability
     }
 
