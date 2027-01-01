@@ -25,7 +25,9 @@ public final class GameStateEvaluator2 {
     public static final int WIN_GAME_SCORE = 100000000;
     public static final int LOSE_GAME_SCORE = -WIN_GAME_SCORE;
 
-    public static final int HAND_CARD_SCORE = 5;
+    public static final int HAND_CARD_SCORE = 300; // less than most cards on the battlefield, but worth to draw
+    private static final int HAND_CARD_ABOVE_LIMIT_SCORE = 20; // will be discarded at the end of turn
+    private static final int HAND_LIMIT = 7;
 
     public static PlayerEvaluateScore evaluate(UUID playerId, Game game) {
         return evaluate(playerId, game, true);
@@ -113,8 +115,8 @@ public final class GameStateEvaluator2 {
         // - additional improve: use revealed data to score opponent's hand:
         //   * known card by card evaluator;
         //   * unknown card by max value (so AI will use reveal to make opponent's total score lower -- is it helps???)
-        int playerHandScore = player.getHand().size() * HAND_CARD_SCORE;
-        int opponentHandScore = opponents.stream().mapToInt(opponent -> opponent.getHand().size()).sum() * HAND_CARD_SCORE;
+        int playerHandScore = getHandScore(player);
+        int opponentHandScore = opponents.stream().mapToInt(GameStateEvaluator2::getHandScore).sum();
 
         int score = (playerLifeScore - opponentLifeScore)
                 + (playerPermanentsScore - opponentPermanentsScore)
@@ -127,6 +129,11 @@ public final class GameStateEvaluator2 {
                 playerId,
                 playerLifeScore, playerHandScore, playerPermanentsScore,
                 opponentLifeScore, opponentHandScore, opponentPermanentsScore);
+    }
+
+    private static int getHandScore(Player player) {
+        int size = player.getHand().size();
+        return Math.min(size, HAND_LIMIT) * HAND_CARD_SCORE + Math.max(0, size - HAND_LIMIT) * HAND_CARD_ABOVE_LIMIT_SCORE;
     }
 
     public static int evaluatePermanent(Permanent permanent, Game game, boolean useCombatPermanentScore) {

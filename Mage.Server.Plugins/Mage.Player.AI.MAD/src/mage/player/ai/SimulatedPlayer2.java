@@ -312,6 +312,9 @@ public final class SimulatedPlayer2 extends ComputerPlayer {
 
     @Override
     public boolean triggerAbility(TriggeredAbility source, Game game) {
+        if (!(game.getCustomData() instanceof SimulationNode2)) {
+            return super.triggerAbility(source, game); // no simulation tree: choose as in the real game
+        }
         Ability ability = source.copy();
         List<Ability> options = getPlayableOptions(ability, game);
         if (options.isEmpty()) {

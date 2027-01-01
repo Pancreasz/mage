@@ -2,6 +2,12 @@ package mage.player.ai.score;
 
 import mage.MageObject;
 import mage.abilities.Ability;
+import mage.abilities.ActivatedAbility;
+import mage.abilities.SpellAbility;
+import mage.abilities.TriggeredAbility;
+import mage.abilities.common.EntersBattlefieldTriggeredAbility;
+import mage.abilities.common.SimpleStaticAbility;
+import mage.abilities.keyword.EquipAbility;
 import mage.abilities.keyword.HasteAbility;
 import mage.cards.Card;
 import mage.constants.CardType;
@@ -9,6 +15,7 @@ import mage.constants.SubType;
 import mage.counters.CounterType;
 import mage.game.Game;
 import mage.game.permanent.Permanent;
+import mage.game.permanent.PermanentToken;
 
 import java.util.UUID;
 
@@ -24,7 +31,12 @@ public final class ArtificialScoringSystem {
     private static final int MAX_LIFE = LIFE_SCORES.length - 1;
     private static final int UNKNOWN_CARD_SCORE = 300;
     private static final int PERMANENT_SCORE = 300;
-    private static final int LIFE_ABOVE_MULTIPLIER = 100;
+    private static final int LIFE_ABOVE_MULTIPLIER = 60;
+    private static final int TOKEN_CREATURE_SCORE = 50; // plus power and toughness
+    private static final int TOKEN_OTHER_SCORE = 150; // treasure, clue, etc
+    private static final int USEFUL_ABILITY_SCORE = 150;
+    private static final int USEFUL_ABILITIES_MAX = 3;
+    private static final int LOYALTY_SCORE = 60;
 
     public static int getCardDefinitionScore(final Game game, final Card card) {
         int value = 3; //TODO: add new rating system card value
@@ -47,10 +59,34 @@ public final class ArtificialScoringSystem {
         }
     }
 
+    /**
+     * Cards that do something every turn are worth more than their size: mana, tap abilities, triggers and bonuses
+     */
+    private static int getUsefulAbilitiesScore(final Game game, final Permanent permanent) {
+        if (permanent.isLand(game)) {
+            return 0;
+        }
+        int count = 0;
+        for (Ability ability : permanent.getAbilities(game)) {
+            if (!ability.getRuleVisible() || ability instanceof SpellAbility || ability instanceof EquipAbility) {
+                continue;
+            }
+            if (ability instanceof ActivatedAbility
+                    || ability instanceof TriggeredAbility && !(ability instanceof EntersBattlefieldTriggeredAbility)
+                    || ability.getClass() == SimpleStaticAbility.class) {
+                count++;
+            }
+        }
+        return Math.min(count, USEFUL_ABILITIES_MAX) * USEFUL_ABILITY_SCORE;
+    }
+
     public static int getFixedPermanentScore(final Game game, final Permanent permanent) {
+        if (permanent instanceof PermanentToken) {
+            return (permanent.isCreature(game) ? TOKEN_CREATURE_SCORE : TOKEN_OTHER_SCORE) + getUsefulAbilitiesScore(game, permanent);
+        }
         //TODO: cache it inside Card
         int score = getCardDefinitionScore(game, permanent);
-        score += PERMANENT_SCORE;
+        score += PERMANENT_SCORE + getUsefulAbilitiesScore(game, permanent);
         if (permanent.getCardType(game).contains(CardType.CREATURE)) {
             // TODO: implement in the mage core
             //score + =cardDefinition.getActivations().size()*50;
@@ -68,6 +104,9 @@ public final class ArtificialScoringSystem {
         int score = permanent.getCounters(game).getCount(CounterType.CHARGE) * 30;
         score += permanent.getCounters(game).getCount(CounterType.LEVEL) * 30;
         score -= permanent.getDamage() * 2;
+        if (permanent.isPlaneswalker(game)) {
+            score += permanent.getCounters(game).getCount(CounterType.LOYALTY) * LOYALTY_SCORE;
+        }
         if (permanent.getCardType(game).contains(CardType.CREATURE)) {
             final int power = permanent.getPower().getValue();
             final int toughness = permanent.getToughness().getValue();

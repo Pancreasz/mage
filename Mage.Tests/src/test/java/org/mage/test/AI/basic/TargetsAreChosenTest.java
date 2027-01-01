@@ -88,6 +88,7 @@ public class TargetsAreChosenTest extends CardTestPlayerBaseAI {
         addCard(Zone.BATTLEFIELD, playerB, "Pillarfield Ox", 1);
         addCard(Zone.BATTLEFIELD, playerA, "Juggernaut", 1);
         addCard(Zone.BATTLEFIELD, playerA, "Composite Golem", 1);
+        setLife(playerB, 5 + 4); // tapped blockers must be useful: attack for win
 
         setStopAt(1, PhaseStep.BEGIN_COMBAT);
         execute();
@@ -112,6 +113,7 @@ public class TargetsAreChosenTest extends CardTestPlayerBaseAI {
         addCard(Zone.BATTLEFIELD, playerB, "Pillarfield Ox", 1);
         addCard(Zone.BATTLEFIELD, playerA, "Juggernaut", 1);
         addCard(Zone.BATTLEFIELD, playerA, "Composite Golem", 1);
+        setLife(playerB, 5 + 4); // tapped blockers must be useful: attack for win
 
         setStopAt(1, PhaseStep.BEGIN_COMBAT);
         execute();

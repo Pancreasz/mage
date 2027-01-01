@@ -145,6 +145,7 @@ public class ComputerPlayer7 extends ComputerPlayer6 {
                     actions = new LinkedList<>(root.abilities);
                     combat = root.combat; // TODO: must use copy?!
                     for (Ability ability : actions) {
+                        rememberUsed(ability);
                         actionCache.add(ability.getRule() + '_' + ability.getSourceId());
                     }
                 }

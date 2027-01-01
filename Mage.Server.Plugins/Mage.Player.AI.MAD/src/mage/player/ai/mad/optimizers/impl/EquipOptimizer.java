@@ -22,9 +22,16 @@ public class EquipOptimizer extends BaseTreeOptimizer {
                     // check that equipment is not already attached to {this}
                     if (permanent.getAttachments().contains(ability.getSourceId())) {
                         actionsToRemove.add(ability);
+                    } else if (permanent.getToughness().getValue() > 1 && isSkullclamp(game.getPermanent(ability.getSourceId()))) {
+                        // it draws cards only when the creature dies
+                        actionsToRemove.add(ability);
                     }
                 }
             }
         }
+    }
+
+    private static boolean isSkullclamp(Permanent equipment) {
+        return equipment != null && "Skullclamp".equals(equipment.getName());
     }
 }

@@ -13,7 +13,6 @@ import mage.cards.decks.DeckValidator;
 import mage.cards.decks.DeckValidatorFactory;
 import mage.choices.Choice;
 import mage.constants.*;
-import mage.filter.common.FilterLandCard;
 import mage.game.Game;
 import mage.game.draft.Draft;
 import mage.game.match.Match;
@@ -27,6 +26,7 @@ import mage.players.net.UserGroup;
 import mage.target.Target;
 import mage.target.TargetAmount;
 import mage.target.TargetCard;
+import mage.target.common.TargetCardInHand;
 import mage.util.*;
 import mage.utils.LimitedDeckBuilder;
 import org.apache.log4j.Logger;
@@ -71,6 +71,8 @@ public class ComputerPlayer extends PlayerImpl {
     // TODO: make sure it thread safe for AI simulations (all transient fields above and bottom)
     private final transient Map<UUID, ManaCost> lastUnpaidMana = new LinkedHashMap<>();
 
+    protected ComboBook comboBook; // null before the first main phase and for other players in simulations
+
     public ComputerPlayer(String name, RangeOfInfluence range) {
         super(name, range);
         human = false;
@@ -91,6 +93,7 @@ public class ComputerPlayer extends PlayerImpl {
 
     public ComputerPlayer(final ComputerPlayer player) {
         super(player);
+        this.comboBook = player.comboBook;
     }
 
     /**
@@ -98,6 +101,7 @@ public class ComputerPlayer extends PlayerImpl {
      */
     protected ComputerPlayer(final PlayerImpl player) {
         super(player);
+        this.comboBook = player instanceof ComputerPlayer ? ((ComputerPlayer) player).comboBook : null;
         this.human = false;
         this.userData = UserData.getDefaultUserDataView();
         this.userData.setAvatarId(64);
@@ -115,9 +119,7 @@ public class ComputerPlayer extends PlayerImpl {
         ) {
             return false;
         }
-        Set<Card> lands = hand.getCards(new FilterLandCard(), game);
-        return lands.size() < 2
-                || lands.size() > hand.size() - 2;
+        return new OpeningHand(hand.getCards(game), game).isBad(game.mulliganDownTo(playerId) >= hand.size());
     }
 
     @Override
@@ -141,6 +143,12 @@ public class ComputerPlayer extends PlayerImpl {
         // choose itself for starting player all the time
         if (target.getMessage(game).equals("Select a starting player")) {
             target.add(this.getId(), game);
+            return true;
+        }
+
+        // mulligan: cards to put on the bottom of the library
+        if (source == null && outcome == Outcome.Discard && game.getPhase() == null && target instanceof TargetCardInHand) {
+            target.add(new OpeningHand(hand.getCards(game), game).getWorst(), game);
             return true;
         }
 
@@ -177,8 +185,17 @@ public class ComputerPlayer extends PlayerImpl {
         // doesn't check this. After each pick, skip the candidates that are no longer possible.
         Set<UUID> stillPossible = null;
 
+        // combo targets first
+        List<MageItem> goodTargets = possibleTargetsSelector.getGoodTargets();
+        MageItem comboTarget = getComboTarget(outcome, target, possibleTargetsSelector, source, game);
+        if (comboTarget != null) {
+            goodTargets = new ArrayList<>(goodTargets);
+            goodTargets.remove(comboTarget);
+            goodTargets.add(0, comboTarget);
+        }
+
         // good targets -- choose as much as possible
-        for (MageItem item : possibleTargetsSelector.getGoodTargets()) {
+        for (MageItem item : goodTargets) {
             if (stillPossible != null && !stillPossible.contains(item.getId())) {
                 continue;
             }
@@ -201,6 +218,26 @@ public class ComputerPlayer extends PlayerImpl {
         }
 
         return target.isChosen(game) && !target.getTargets().isEmpty();
+    }
+
+    private MageItem getComboTarget(Outcome outcome, Target target, PossibleTargetsSelector targets, Ability source, Game game) {
+        if (comboBook == null || source == null) {
+            return null;
+        }
+        if (Zone.LIBRARY.match(target.getZone())) {
+            return comboBook.getMissing(targets.getGoodTargets(), this, game);
+        }
+        MageObject sourceObject = source.getSourceObject(game);
+        if (sourceObject == null) {
+            return null;
+        }
+        // good effect for own permanents only, example: soulbond
+        boolean isOwn = target.getTargets().isEmpty() && outcome.isGood()
+                && targets.getAny().stream().allMatch(item -> PossibleTargetsSelector.isMyItem(getId(), item));
+        return targets.getAny().stream()
+                .filter(item -> item instanceof Permanent && comboBook.isPartner(sourceObject, (Permanent) item, isOwn, this, game))
+                .findFirst()
+                .orElse(null);
     }
 
     /**
@@ -756,7 +793,10 @@ public class ComputerPlayer extends PlayerImpl {
     private List<MageObject> getSortedProducers(ManaCosts<ManaCost> unpaid, Game game) {
         List<MageObject> unsorted = this.getAvailableManaProducers(game);
         unsorted.addAll(this.getAvailableManaProducersWithCost(game));
-        Map<MageObject, Integer> scored = new HashMap<>();
+        // same score: first tap the one that is less needed for other cards
+        Map<MageObject, Double> needed = getNeededProducers(unsorted, game);
+        unsorted.sort(Comparator.comparing(needed::get));
+        Map<MageObject, Integer> scored = new LinkedHashMap<>();
         for (MageObject mageObject : unsorted) {
             int score = 0;
             for (ManaCost cost : unpaid) {
@@ -782,6 +822,34 @@ public class ComputerPlayer extends PlayerImpl {
             scored.put(mageObject, score);
         }
         return sortByValue(scored);
+    }
+
+    private Map<MageObject, Double> getNeededProducers(List<MageObject> producers, Game game) {
+        // colored mana in costs of own cards
+        Mana need = new Mana();
+        hand.getCards(game).forEach(card -> need.add(card.getManaCost().getMana()));
+        game.getCommanderCardsFromCommandZone(this, CommanderCardType.ANY).forEach(card -> need.add(card.getManaCost().getMana()));
+
+        Map<MageObject, Set<ManaType>> types = new IdentityHashMap<>();
+        Map<ManaType, Integer> count = new EnumMap<>(ManaType.class);
+        for (MageObject producer : producers) {
+            Set<ManaType> producerTypes = EnumSet.noneOf(ManaType.class);
+            for (ActivatedManaAbilityImpl ability : producer.getAbilities().getAvailableActivatedManaAbilities(Zone.BATTLEFIELD, playerId, game)) {
+                for (Mana mana : ability.getNetMana(game)) {
+                    for (ManaType type : ManaType.getTrueManaTypes()) {
+                        if (mana.getAny() > 0 || mana.get(type) > 0) {
+                            producerTypes.add(type);
+                        }
+                    }
+                }
+            }
+            producerTypes.forEach(type -> count.merge(type, 1, Integer::sum));
+            types.put(producer, producerTypes);
+        }
+        Map<MageObject, Double> res = new IdentityHashMap<>();
+        types.forEach((producer, producerTypes) -> res.put(producer,
+                producerTypes.stream().mapToDouble(type -> (double) need.get(type) / count.get(type)).sum()));
+        return res;
     }
 
     private List<MageObject> sortByValue(Map<MageObject, Integer> map) {
