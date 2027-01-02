@@ -42,7 +42,7 @@ public final class ComboBook {
     /**
      * Combos with own cards only
      */
-    ComboBook(UUID playerId, Game game) {
+    public ComboBook(UUID playerId, Game game) { // public: the server loads the mad bot with another class loader
         Set<String> deck = new HashSet<>();
         for (Card card : game.getCards()) {
             if (card.isOwnedBy(playerId)) {

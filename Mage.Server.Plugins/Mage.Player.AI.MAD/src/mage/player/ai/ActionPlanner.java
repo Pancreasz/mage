@@ -98,7 +98,7 @@ final class ActionPlanner {
         this.failOnError = failOnError;
         this.shuffler = shuffler;
         this.searchEnd = System.nanoTime() + maxSeconds * 1_000_000_000L * SEARCH_TIME_PERCENT / 100;
-        this.comboBook = ((ComputerPlayer) game.getPlayer(playerId)).comboBook;
+        this.comboBook = ((ComputerPlayer) game.getPlayer(playerId)).getComboBook();
         this.root = new Plan(null, null, game);
         this.best = root;
     }

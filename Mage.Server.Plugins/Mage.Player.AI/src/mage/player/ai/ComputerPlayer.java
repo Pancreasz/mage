@@ -111,6 +111,13 @@ public class ComputerPlayer extends PlayerImpl {
         this.manaPool.setAutoPaymentRestricted(this.userData.isManaPoolAutomaticRestricted());
     }
 
+    /**
+     * Public for classes in the plugin jars: the server loads them with another class loader
+     */
+    public ComboBook getComboBook() {
+        return comboBook;
+    }
+
     @Override
     public boolean chooseMulligan(Game game) {
         if (hand.size() < 6
